@@ -47,7 +47,7 @@ it('vector search finds the row JavaScript finds', async () => {
 })
 
 it('the starfield is the same picture, but for rounding', async () => {
-  const { fly, flyJS } = await example('starfield', 'const STARS =', [
+  const { fly, flyJS } = await example('starfield', 'const room =', [
     'fly',
     'flyJS',
   ])

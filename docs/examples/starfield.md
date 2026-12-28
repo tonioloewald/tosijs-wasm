@@ -4,12 +4,19 @@
 
 Half a million stars, moved, projected and drawn into the picture on every frame. Move the pointer to steer.
 It fills the space it has, so try it full screen.
-Switch between the kernel and JavaScript, and watch the time a frame takes.
+Switch between the kernel and JavaScript, add stars, and watch the time a frame takes.
 
 ```js
 import { load } from 'tosijs-wasm/demo'
 
-const DEPTH = 1000
+// Change these and run it again.
+const STARS = 500000 // to start with; the slider goes to MOST
+const MOST = 2000000
+const SPEED = 3 // how far a star comes towards you in a frame
+const STEER = 12 // how hard the pointer steers
+const BIG = 150 // from 0 to 255: a star brighter than this takes four pixels
+
+const DEPTH = 1000 // how far away the furthest star is
 const SIZE = 1000 // stars are from -SIZE to SIZE across, and come round again
 
 const { fly, space } = await load([
@@ -84,7 +91,7 @@ const { fly, space } = await load([
       blue = Math.min(255, v + 40)
       let colour = -16777216 | (blue << 16) | (v << 8) | v
       pixels[at] = colour
-      if (v > 150) {
+      if (v > ${BIG}) {
         pixels[at + 1] = colour
         pixels[at + width] = colour
         pixels[at + width + 1] = colour
@@ -119,7 +126,7 @@ function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {
     if (v <= (pixels[at] & 255)) continue
     const colour = -16777216 | (Math.min(255, v + 40) << 16) | (v << 8) | v
     pixels[at] = colour
-    if (v > 150) {
+    if (v > BIG) {
       pixels[at + 1] = colour
       pixels[at + width] = colour
       pixels[at + width + 1] = colour
@@ -127,28 +134,47 @@ function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {
   }
 }
 
-const STARS = 500000
 const room = space()
 const make = (room, Type, length) => ({ kernel: room.buffer(Type, length), js: new Type(length) })
-const stars = [1, 2, 3].map(() => make(room, Float32Array, STARS))
-for (let i = 0; i < STARS; i++) {
+const stars = [1, 2, 3].map(() => make(room, Float32Array, MOST))
+for (let i = 0; i < MOST; i++) {
   stars[0].kernel[i] = (Math.random() * 2 - 1) * SIZE
   stars[1].kernel[i] = (Math.random() * 2 - 1) * SIZE
   stars[2].kernel[i] = 1 + Math.random() * (DEPTH - 1)
 }
 preview.innerHTML = `<div class="bar"><button></button> <output></output></div>
+  <div class="bar">
+    <label>Stars <input name="stars" type="range" min="20000" max="${MOST}" step="20000" value="${STARS}"> <b></b></label>
+    <label>Speed <input name="speed" type="range" min="0" max="20" step="0.5" value="${SPEED}"></label>
+  </div>
   <div class="sky"><canvas></canvas></div>`
 const [canvas, button, output] = ['canvas', 'button', 'output'].map((name) => preview.querySelector(name))
 const context = canvas.getContext('2d')
 let by = 'kernel'
 let steer = [0.1, 0.05]
-const times = { kernel: [], js: [] }
+let count, speed
+const times = {}
 const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
 
 canvas.addEventListener('pointermove', (event) => {
   const box = canvas.getBoundingClientRect()
   steer = [(event.clientX - box.left) / box.width - 0.5, (event.clientY - box.top) / box.height - 0.5]
 })
+const again = () => {
+  times.kernel = []
+  times.js = []
+}
+const [starsInput, speedInput] = preview.querySelectorAll('input')
+const settings = () => {
+  count = Math.ceil(starsInput.value / 4) * 4 // the kernel takes four at a time
+  speed = Number(speedInput.value)
+  preview.querySelector('b').textContent = count.toLocaleString()
+  again()
+}
+starsInput.addEventListener('input', settings)
+speedInput.addEventListener('input', settings)
+settings()
+
 const label = () => (button.textContent = by === 'kernel' ? 'Use JavaScript' : 'Use the kernel')
 label()
 button.addEventListener('click', () => {
@@ -177,8 +203,7 @@ function resize() {
   const picture = (ints) =>
     new ImageData(new Uint8ClampedArray(ints.buffer, ints.byteOffset, ints.byteLength), w, h)
   pictures = { kernel: picture(pixels.kernel), js: picture(pixels.js) }
-  times.kernel = []
-  times.js = []
+  again()
 }
 
 let frames = 0
@@ -190,19 +215,19 @@ function frame() {
   resize()
   if (!pixels) return requestAnimationFrame(frame)
   const [xs, ys, zs] = stars.map((one) => one[by])
-  const move = [-steer[0] * 12, -steer[1] * 12, 3]
+  const move = [-steer[0] * STEER, -steer[1] * STEER, speed]
   const start = performance.now()
   pixels[by].fill(-16777216) // black
-  if (by === 'kernel') fly(xs, ys, zs, STARS, ...move, pixels.kernel, width, height)
-  else flyJS(xs, ys, zs, STARS, ...move, pixels.js, width, height)
+  if (by === 'kernel') fly(xs, ys, zs, count, ...move, pixels.kernel, width, height)
+  else flyJS(xs, ys, zs, count, ...move, pixels.js, width, height)
   times[by].push(performance.now() - start)
   if (times[by].length > 60) times[by].shift()
   context.putImageData(pictures[by], 0, 0)
   if (++frames % 15 === 0)
     output.textContent = [['kernel', 'Kernel'], ['js', 'JavaScript']]
       .filter(([key]) => times[key].length > 5)
-      .map(([key, name]) => `${name}: ${middle(times[key]).toFixed(1)} ms a frame`)
-      .join('   ')
+      .map(([key, name]) => `${name}: ${middle(times[key]).toFixed(1)} ms`)
+      .join('\n')
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
@@ -230,11 +255,35 @@ requestAnimationFrame(frame)
 .preview .bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 4px 12px;
+  padding: 4px 10px;
+}
+.preview label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 14px;
+}
+.preview button {
+  white-space: nowrap;
+}
+.preview input {
+  width: 25%;
+  min-width: 50px;
+  max-width: 120px;
+  flex: 1 1 auto;
+}
+.preview b {
+  min-width: 64px;
+  font-variant-numeric: tabular-nums;
 }
 .preview output {
-  white-space: pre-wrap;
+  white-space: pre;
+  font-size: 14px;
+  line-height: 1.3;
+  min-height: 2.6em; /* two lines, so that the picture keeps its size */
   font-variant-numeric: tabular-nums;
 }
 ```
@@ -251,4 +300,4 @@ requestAnimationFrame(frame)
   kernel that `fly` calls. That part gains less.
 - **`free()`** gives memory back: the picture's when its size changes, and all of it when the example goes.
 
-The number of stars is a multiple of four, as the loop needs.
+The number of stars is rounded up to a multiple of four, as the loop needs.

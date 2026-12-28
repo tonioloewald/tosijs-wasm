@@ -8,6 +8,14 @@ spends its time here.
 ```js
 import { load } from 'tosijs-wasm/demo'
 
+// Change these and run it again: how many rows each table has, and how many numbers a row
+// has (a multiple of eight). 384 and 1536 are common sizes for what a language model makes of a text.
+const TABLES = [
+  [10000, 128],
+  [10000, 384],
+  [2000, 1536],
+]
+
 const { search, space } = await load([
   {
     name: 'search',
@@ -111,7 +119,7 @@ button.addEventListener('click', async () => {
   results.replaceChildren()
   for (const name of names) results.insertRow()
   show(names, 'th')
-  for (const [rows, width] of [[10000, 128], [10000, 384], [2000, 1536]]) {
+  for (const [rows, width] of TABLES) {
     await new Promise((done) => setTimeout(done, 30))
     if (!preview.isConnected) return
     const table = Float32Array.from({ length: rows * width }, () => Math.random() - 0.5)
