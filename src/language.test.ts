@@ -247,7 +247,8 @@ describe('results', () => {
   })
 
   it('i32 and f32, to JavaScript and to other kernels', async () => {
-    const m = await load(`wasm function whole(x: f64): i32 { return x }
+    const m =
+      await load(`wasm function whole(x: f64): i32 { return Math.trunc(x) }
 wasm function single(x: f64): f32 { return x }
 wasm function uses(x: f64): f64 { return (whole(x) % 4) + single(0.1) }
 wasm function picks(xs: Float64Array, x: f64): f64 { return xs[whole(x)] }`)
@@ -439,4 +440,127 @@ it('generated kernels agree with JavaScript, arrays and all', async () => {
   })
   expect(wrong.slice(0, 3)).toEqual([])
   expect(kernelsIn(texts.join('\n'))).toHaveLength(300)
+})
+
+describe('a variable holds what is put in it (board #6049)', () => {
+  const xs = F([0.5, 2.7, -1.25, 4])
+
+  it('a sum that starts at 0 keeps its fractions', async () => {
+    await same(
+      'a: f64',
+      'let s = 0\n  s = s + a\n  s += a\n  return s',
+      ...singles
+    )
+    await same(
+      'xs: Float64Array, n: i32',
+      'let s = 0\n  for (let i = 0; i < n; i++) { s += xs[i] }\n  return s',
+      [xs, 4]
+    )
+    await same(
+      'xs: Float32Array, n: i32',
+      'let s = 0\n  for (let i = 0; i < n; i++) { s += xs[i] }\n  return s',
+      [new Float32Array([0.1, 0.2, 0.3]), 3]
+    )
+    await same('a: f64', 'let i = 0\n  i += 0.5\n  i++\n  return i', [0])
+    await same('n: i32', 'let h = n\n  h /= 2\n  return h', [7], [8])
+    await same('a: f64', 'let n = 0\n  n = 3000000000\n  return n + a', [1])
+  })
+
+  it('also when the fraction comes round by another variable, or a loop', async () => {
+    await same(
+      'a: f64, n: i32',
+      `let first = 0
+  let second = 0
+  let third = 1
+  for (let i = 0; i < n; i++) {
+    first = second
+    second = third
+    third = third * a
+  }
+  return first + second * 10 + third * 100`,
+      [0.5, 1],
+      [0.5, 5]
+    )
+    await same('a: f64', 'let x = 1\n  let y = (x = a) + 1\n  return x + y', [
+      0.5,
+    ])
+    await same(
+      'a: f64',
+      'let x = 1\n  x = a > 0 ? a : 2\n  return x',
+      [0.5],
+      [-1]
+    )
+    // two variables of one name are two variables
+    await same(
+      'a: f64',
+      `let t = 0
+  { let i = 0
+    i = a
+    t = t + i }
+  for (let i = 0; i < 3; i++) { t = t + (i | 0) }
+  return t`,
+      [0.5]
+    )
+  })
+
+  it('a counter stays an i32, with what is whole by the way it is made', async () => {
+    await same(
+      'xs: Float64Array, a: f64, n: i32',
+      `let i = 0
+  i = Math.floor(a)
+  let j = Math.trunc(a) + 1
+  let k = 0
+  k = Math.min(n - 1, Math.max(0, Math.ceil(a) * 2 - 1))
+  return xs[i & 3] + xs[j] * 10 + xs[k & 1] * 100 + xs[Math.floor(a)] * 1000`,
+      [xs, 1.9, 4],
+      [xs, 0.2, 4]
+    )
+  })
+
+  it('a type can be said', async () => {
+    const { f } = await load(`wasm function f(a: f64): f64 {
+  let s: f64 = 0, n: i32 = Math.trunc(a)
+  const one: f32 = 0.1
+  let late: number
+  late = a > 1 ? 1 : 2 // a, late: i32 = 5
+  for (let i: i32 = 0; i < (n | 0); i++) { s += 0.5 }
+  return s * 1000 + one + late * 100 }`)
+    expect(f(3.9)).toBe(1500 + Math.fround(0.1) + 100)
+  })
+
+  it('an i32 said out loud refuses a fraction, and says what to write', () => {
+    const why = (params: string, body: string, type = 'f64') =>
+      refusal(`wasm function f(${params}): ${type} { ${body} }`)
+    const write = /whole number.*Math\.trunc\(a\)/
+    expect(why('a: f64', 'let n: i32 = a\n  return n')).toMatch(write)
+    expect(why('a: f64', 'let n: i32 = 0\n  n = a\n  return n')).toMatch(write)
+    expect(why('a: f64, n: i32', 'n = a\n  return n')).toMatch(write)
+    expect(why('a: f64', 'return a', 'i32')).toMatch(write)
+    expect(why('a: f64, xs: Float64Array', 'return xs[a]')).toMatch(write)
+    expect(why('xs: Float64Array', 'let i\n  return xs[i]')).toMatch(
+      /`i` may have a fraction/
+    )
+    expect(
+      why('a: f64, xs: Float64Array', 'return xs[Math.max(0, a)]')
+    ).toMatch(/`Math\.max\(0, a\)` may have a fraction/)
+    expect(why('n: i32, xs: Float64Array', 'return xs[n / 2]')).toMatch(
+      /Math\.trunc\(n \/ 2\)/
+    )
+    expect(why('n: i32', 'n += 0.5\n  return n')).toMatch(
+      /`n`.*whole number.*Math\.trunc/
+    )
+    expect(why('a: f64', 'let n: I32 = 0\n  return n')).toMatch(/`I32`/)
+    expect(why('a: f64', 'let n: i32\n  return n')).toMatch(/`n`/)
+    expect(
+      refusal(`wasm function g(n: i32): f64 { return n }
+wasm function f(a: f64): f64 { return g(a) }`)
+    ).toMatch(write)
+  })
+
+  it('and an i32 argument from JavaScript has to be one', async () => {
+    const { f } = await load('wasm function f(n: i32): f64 { return n }')
+    expect([f(7), f(-2147483648), f(-0)]).toEqual([7, -2147483648, 0])
+    for (const wrong of [2.7, 3e9, NaN, undefined])
+      expect(() => f(wrong)).toThrow(/'f' takes a whole number.*'n'/)
+  })
 })

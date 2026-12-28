@@ -46,10 +46,9 @@ wrong numbers.
 
 | | in a kernel | in JavaScript |
 | --- | --- | --- |
-| An argument of `2.5` | `2` | `2.5` |
-| An argument of `3e9` | `-1294967296` | `3e9` |
 | `2e9 + 2e9` | `-294967296` | `4e9` |
 | `-7 % 2` | `-1` | `-1` |
+| `1 / -n`, where `n` is 0: there is no negative zero | `Infinity` | `-Infinity` |
 | `1 % 0` | throws | `NaN` |
 
 `%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` need `i32` on both sides.
@@ -58,9 +57,19 @@ wrong numbers.
 with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it
 JavaScript's.
 
-**`let i = 0` is an `i32`; `let x = 0.0` is an `f64`.** Start a variable at `0.0` if it will hold a
-fraction. Putting one in an `i32` drops the fraction, and a value it can't hold (`NaN`, or beyond 32
-bits) throws. A `let x` with no value is `NaN`.
+**A variable holds what is put in it.** One that starts with a whole number is an `i32` as long as only
+whole numbers are put in it, and an `f64` if a fraction may be. So `let s = 0` will do for a sum, and a
+counter is still fast. A `let x` with no value is `NaN`.
+
+What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, and `+`, `-`, `*`, `Math.min`, `max` and
+`abs` of those. `/` never does. If the value turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
+and the kernel throws.
+
+**To be sure of a type, say it:** `let n: i32 = 0`, or `f32` or `f64`.
+
+**An `i32` refuses a fraction.** That is a variable or a parameter that says it is one, an index, an offset,
+and a kernel that returns one. Drop the fraction with `Math.trunc(x)`: `xs[Math.trunc(n / 2)]`. An argument
+from JavaScript that isn't a whole number of 32 bits throws; `n | 0` there makes it one.
 
 Any number can be a condition, as in JavaScript: 0 and `NaN` are false. A comparison gives 1 or 0.
 

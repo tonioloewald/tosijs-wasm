@@ -56,6 +56,7 @@ export function writeModule(
   if (failed.length > 0) throw new KernelError(failed.join('\n'))
 
   let arrays = false
+  let wholes = false
   // Inside the functions it writes, a parameter hides what has its name, so they use only names that
   // start with a $, which no parameter may.
   const exported = compiled.exports.map(({ exportName, params, writes }, i) => {
@@ -73,11 +74,20 @@ export function writeModule(
       .map((p) => `${p.param}: ${p.isArray ? p.type : 'number'}`)
       .join(', ')
     const list = typed.map((p) => p.param).join(', ')
+    // WebAssembly would drop a fraction and wrap at 32 bits, and say nothing.
+    const whole = typed
+      .filter((p) => p.type === 'i32' || p.type === 'int')
+      .map(
+        ({ param }) =>
+          `  if ((${param} | 0) !== ${param}) $notWhole('${name}', '${param}', ${param})\n`
+      )
+      .join('')
+    if (whole) wholes = true
     const returns = returnType === undefined ? 'void' : 'number'
     const back = returnType === undefined ? '' : 'return '
     if (!typed.some((p) => p.isArray))
       return `export function ${name}(${signature}): ${returns} {
-  ${back}$kernel('${name}', '${exportName}')(${list})
+${whole}  ${back}$kernel('${name}', '${exportName}')(${list})
 }`
     arrays = true
     const takes = typed.map((p) =>
@@ -96,7 +106,7 @@ export function writeModule(
 ]
 /** ${says} */
 export function ${name}(${signature}): ${returns} {
-  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
+${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
 }`
   })
   const base64 = btoa(String.fromCharCode(...compiled.bytes))
@@ -105,7 +115,7 @@ export function ${name}(${signature}): ${returns} {
 const BYTES =
   '${base64}'
 ${arrays ? memoryOf(bytes) : NO_MEMORY}
-${START}
+${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
 ${exported.join('\n\n')}
 `
@@ -185,6 +195,14 @@ function $kernel(name: string, exported: string) {
   if (failure !== undefined)
     throw new Error(\`'\${name}' can't run here: \${failure}\`)
   throw new Error(\`'\${name}' isn't ready: await \\\`ready\\\` first\`)
+}
+`
+
+const NOT_WHOLE = `
+function $notWhole(name: string, param: string, given: number): never {
+  throw new RangeError(
+    \`'\${name}' takes a whole number of 32 bits for '\${param}', not \${given}: give it Math.trunc(\${param}), or \${param} | 0 to wrap round\`
+  )
 }
 `
 

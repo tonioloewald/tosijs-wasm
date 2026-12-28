@@ -82,7 +82,7 @@ export wasm function nearest(P: Float32Array, start: Int32Array, G: Float32Array
                     let y = f32x4_add(f32x4_add(f32x4_mul(ax, f32x4_load(G, o + 336)), f32x4_mul(ay, f32x4_load(G, o + 352))), f32x4_mul(az, f32x4_load(G, o + 368)))
                     let inside = f32x4_ge(f32x4_min(u, f32x4_min(w, y)), zero)
                     d = f32x4_select(inside, f32x4_mul(h, h), d)
-                    let id = o / 4 + 96
+                    let id = Math.trunc(o / 4) + 96
                     if (f32x4_extract_lane(d, 0) < best) { best = f32x4_extract_lane(d, 0) 
  who = G[id] }
                     if (f32x4_extract_lane(d, 1) < best) { best = f32x4_extract_lane(d, 1) 

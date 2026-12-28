@@ -686,7 +686,13 @@ interface CompileContext {
   /** Parameter definitions */
   params: TypedParam[]
   /** Local variable definitions (name -> local index, type) */
-  locals: Map<string, { index: number; type: WasmValueType }>
+  locals: Map<string, Local>
+  /** The variables that a fraction is put in somewhere, found by compiling the kernel. */
+  fractional: Set<acorn.VariableDeclarator>
+  /** Types said in the body, `let n: i32`, by where the name starts. */
+  said: Map<number, WasmValueType>
+  /** The text the nodes are of, for messages. */
+  source: string
   /** Next available local index */
   nextLocalIndex: number
   /** Local types for the locals section */
@@ -724,6 +730,15 @@ interface CompileContext {
   handsOn: HandedOn[]
 }
 
+interface Local {
+  index: number
+  type: WasmValueType
+  /** Where a variable of the body was declared. A parameter and a local of our own have none. */
+  declared?: acorn.VariableDeclarator
+  /** The kernel says its type, so it can't be made another. */
+  said?: boolean
+}
+
 /** `name` is passed as parameter `param` of the function at index `to`. */
 interface HandedOn {
   name: string
@@ -734,9 +749,11 @@ interface HandedOn {
 function createContext(
   params: TypedParam[],
   returns: ReturnType | undefined,
-  moduleFunctions: Map<string, ModuleFunctionSig> = new Map()
+  moduleFunctions: Map<string, ModuleFunctionSig>,
+  body: Pick<CompileContext, 'fractional' | 'said' | 'source'>
 ): CompileContext {
   const ctx: CompileContext = {
+    ...body,
     params,
     locals: new Map(),
     nextLocalIndex: params.length,
@@ -758,7 +775,7 @@ function createContext(
 
   // Add params to locals map
   params.forEach((p, i) => {
-    ctx.locals.set(p.name, { index: i, type: p.type })
+    ctx.locals.set(p.name, { index: i, type: p.type, said: true })
   })
 
   return ctx
@@ -767,14 +784,15 @@ function createContext(
 function declareLocal(
   ctx: CompileContext,
   name: string,
-  type: WasmValueType
+  type: WasmValueType,
+  more?: Pick<Local, 'declared' | 'said'>
 ): number {
   if (ctx.scopeNames.has(name)) {
     ctx.errors.push(`Duplicate local declaration: ${name}`)
     return ctx.locals.get(name)!.index
   }
   const index = ctx.nextLocalIndex++
-  ctx.locals.set(name, { index, type })
+  ctx.locals.set(name, { index, type, ...more })
   ctx.scopeNames.add(name)
   ctx.localTypes.push(type)
   return index
@@ -799,10 +817,7 @@ function inScope<T>(ctx: CompileContext, body: () => T): T {
   }
 }
 
-function getLocal(
-  ctx: CompileContext,
-  name: string
-): { index: number; type: WasmValueType } | undefined {
+function getLocal(ctx: CompileContext, name: string): Local | undefined {
   return ctx.locals.get(name)
 }
 
@@ -856,14 +871,29 @@ function compileStatement(
         const name = (declarator.id as acorn.Identifier).name
         // With no value it is undefined in JavaScript, which is NaN to arithmetic. It has to be said:
         // a WebAssembly local keeps what the last turn of a loop left in it.
-        const init: number[] = declarator.init
-          ? compileExpression(declarator.init, ctx)
-          : [Op.f64_const, ...encodeF64(NaN)]
-        const type = declarator.init
-          ? inferExprType(declarator.init, ctx)
-          : 'f64'
-        const index = declareLocal(ctx, name, type)
-        code.push(...init, Op.local_set, ...encodeULEB128(index))
+        const { init } = declarator
+        const said = ctx.said.get(declarator.id.start)
+        const from = init ? inferExprType(init, ctx) : 'f64'
+        if (init && !isWhole(init, ctx)) ctx.fractional.add(declarator)
+        if (!init) {
+          ctx.fractional.add(declarator)
+          if (said === 'i32')
+            ctx.errors.push(
+              `\`${name}\` is an i32, so it needs a value: with none it is NaN`
+            )
+        }
+        // A whole number to start with, and a fraction later: it has to hold both.
+        const type =
+          said ??
+          (from === 'i32' && ctx.fractional.has(declarator) ? 'f64' : from)
+        const value = init
+          ? compileAs(init, type, ctx, `\`${name}\``)
+          : [Op.f64_const, ...encodeF64(NaN), ...convert('f64', type, ctx, '')]
+        const index = declareLocal(ctx, name, type, {
+          declared: declarator,
+          said: said !== undefined,
+        })
+        code.push(...value, Op.local_set, ...encodeULEB128(index))
       }
       return code
     }
@@ -1141,7 +1171,96 @@ function compileAs(
   what: string
 ): number[] {
   const from = inferExprType(node, ctx)
+  // a vector is refused as one
+  if (to === 'i32' && !isVector(from) && !isWhole(node, ctx))
+    ctx.errors.push(mayHaveFraction(what, textOf(node, ctx)))
+  // Going to an i32 drops the fraction by itself.
+  const inner = to === 'i32' ? truncated(node) : undefined
+  if (inner)
+    return [
+      ...compileExpression(inner, ctx),
+      ...convert(inferExprType(inner, ctx), to, ctx, what),
+    ]
   return [...compileExpression(node, ctx), ...convert(from, to, ctx, what)]
+}
+
+/** The `x` of `Math.trunc(x)`. */
+const truncated = (node: acorn.Expression): acorn.Expression | undefined =>
+  mathMethod(node) === 'trunc' &&
+  (node as acorn.CallExpression).arguments.length === 1
+    ? ((node as acorn.CallExpression).arguments[0] as acorn.Expression)
+    : undefined
+
+const mathMethod = (node: acorn.Expression): string | undefined => {
+  if (node.type !== 'CallExpression') return
+  const { callee } = node
+  return callee.type === 'MemberExpression' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Math' &&
+    callee.property.type === 'Identifier'
+    ? callee.property.name
+    : undefined
+}
+
+const textOf = (node: acorn.Node, ctx: CompileContext): string =>
+  ctx.source.slice(node.start, node.end)
+
+/** Why a fraction is refused where only an i32 will do. It was dropped, without a word. */
+const mayHaveFraction = (what: string, text: string): string =>
+  `${what} is a whole number (i32), and \`${text}\` may have a fraction: write ` +
+  `\`Math.trunc(${text})\` to drop it`
+
+/**
+ * Whether an expression can only be a whole number, by the way it is made (or NaN, or infinite, which
+ * throw when they are made an i32). A variable is whole if all that is put in it is.
+ */
+function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
+  if (inferExprType(node, ctx) === 'i32') return true
+  const whole = (n: acorn.Node) => isWhole(n as acorn.Expression, ctx)
+  switch (node.type) {
+    case 'Literal':
+      return (
+        Number.isInteger(node.value) && Math.abs(node.value as number) < 2 ** 31
+      )
+    case 'Identifier': {
+      const declared = getLocal(ctx, node.name)?.declared
+      return declared !== undefined && !ctx.fractional.has(declared)
+    }
+    case 'BinaryExpression':
+      return (
+        ['+', '-', '*'].includes(node.operator) &&
+        whole(node.left) &&
+        whole(node.right)
+      )
+    case 'UnaryExpression':
+      // the least i32 is written as the negative of a number that isn't one
+      return (
+        whole(node.argument) ||
+        (node.operator === '-' &&
+          node.argument.type === 'Literal' &&
+          node.argument.value === 2 ** 31)
+      )
+    case 'UpdateExpression':
+      return whole(node.argument)
+    case 'AssignmentExpression':
+      return node.left.type === 'Identifier' && whole(node.left)
+    case 'ConditionalExpression':
+      return whole(node.consequent) && whole(node.alternate)
+    case 'LogicalExpression':
+      return whole(node.left) && whole(node.right)
+    case 'SequenceExpression':
+      return whole(node.expressions.at(-1)!)
+    case 'CallExpression': {
+      const method = mathMethod(node)
+      if (method === undefined) return false
+      return (
+        ['floor', 'ceil', 'trunc'].includes(method) ||
+        (['abs', 'min', 'max'].includes(method) && node.arguments.every(whole))
+      )
+    }
+    default:
+      return false
+  }
 }
 
 function convert(
@@ -1170,6 +1289,8 @@ function wider(a: WasmValueType, b: WasmValueType): WasmValueType {
 function either(a: WasmValueType, b: WasmValueType): WasmValueType {
   return a === b ? a : isVector(a) || isVector(b) ? wider(a, b) : 'f64'
 }
+
+const SAY_I32 = 'make one with `let n: i32 = Math.trunc(x)`'
 
 const COMPARISONS = ['<', '>', '<=', '>=', '==', '!=', '===', '!==']
 const BITWISE = ['|', '&', '^', '<<', '>>', '>>>']
@@ -1522,7 +1643,7 @@ function operate(
   const opcode = ops[type]
   if (opcode === undefined) {
     ctx.errors.push(
-      `\`${operator}\` needs integer (i32) operands in WASM, and these are ${type}`
+      `\`${operator}\` needs integer (i32) operands in WASM, and these are ${type}: ${SAY_I32}`
     )
     return []
   }
@@ -1572,7 +1693,7 @@ function compileUnaryExpr(
       // Bitwise not: x ^ -1
       if (type !== 'i32') {
         ctx.errors.push(
-          `\`~\` needs integer (i32) operands in WASM, and this is ${type}`
+          `\`~\` needs integer (i32) operands in WASM, and this is ${type}: ${SAY_I32}`
         )
         return []
       }
@@ -1620,14 +1741,29 @@ function compileAssignment(
 
   const { type } = local
   const what = `\`${name}\``
-  const value = compileExpression(node.right, ctx)
-  const valueType = inferExprType(node.right, ctx)
-  const set = [Op.local_tee, ...encodeULEB128(local.index)] // which also gives the value
-  if (node.operator === '=')
-    return [...value, ...convert(valueType, type, ctx, what), ...set]
-
-  const operator = arithmeticOf(node.operator, ctx)
+  const { right } = node
+  const plain = node.operator === '='
+  const operator = plain ? '=' : arithmeticOf(node.operator, ctx)
   if (!operator) return []
+  const whole =
+    isWhole(right, ctx) &&
+    (plain || (operator !== '/' && isWhole(node.left, ctx)))
+  if (!whole) {
+    if (local.declared) ctx.fractional.add(local.declared)
+    // One whose type isn't said is an f64 the next time round.
+    if (type === 'i32' && local.said && !plain)
+      ctx.errors.push(
+        mayHaveFraction(what, `${name} ${operator} (${textOf(right, ctx)})`)
+      )
+  }
+  const set = [Op.local_tee, ...encodeULEB128(local.index)] // which also gives the value
+  if (plain) {
+    if (type === 'i32' && !whole && !local.said)
+      return [...compileExpression(right, ctx), ...set]
+    return [...compileAs(right, type, ctx, what), ...set]
+  }
+  const value = compileExpression(right, ctx)
+  const valueType = inferExprType(right, ctx)
   const get = [Op.local_get, ...encodeULEB128(local.index)]
   return [
     ...operate(operator, get, type, value, valueType, ctx),
@@ -2443,14 +2579,16 @@ function compileToFunction(
     if (refused) return { success: false, warnings: [], error: refused }
     const params = kernel.params.map(parseTypeAnnotation)
 
+    const { body: plain, said, wrong } = withoutTypes(kernel.body)
+    if (wrong) return { success: false, warnings: [], error: wrong }
+
     // Parse the body as JavaScript
     let ast: acorn.Program
+    const head = `function __wasm__(${params.map((p) => p.name).join(', ')}) { `
+    const source = `${head}${plain}\n}`
     try {
-      // Wrap in function to allow return statements
-      const wrapped = `function __wasm__(${params
-        .map((p) => p.name)
-        .join(', ')}) { ${kernel.body}\n}`
-      ast = acorn.parse(wrapped, { ecmaVersion: 2022 }) as acorn.Program
+      // In a function, to allow return statements
+      ast = acorn.parse(source, { ecmaVersion: 2022 }) as acorn.Program
     } catch (e: any) {
       return {
         success: false,
@@ -2459,7 +2597,7 @@ function compileToFunction(
       }
     }
 
-    const thrownAway = discardedValue(kernel.body)
+    const thrownAway = discardedValue(plain)
     if (thrownAway)
       return {
         success: false,
@@ -2473,15 +2611,25 @@ function compileToFunction(
     const funcDecl = ast.body[0] as acorn.FunctionDeclaration
     const body = funcDecl.body.body
 
-    // Create compilation context
+    // Whether a variable gets a fraction may only show further down, and it changes what the variable is
+    // and so what others are. So compile until nothing new shows: only the last time counts, and there
+    // are at most as many as there are variables.
     const returns = kernel.returnType as ReturnType | undefined
-    const ctx = createContext(params, returns, moduleFunctions)
-
-    // Compile statements
-    const code: number[] = []
-    for (const stmt of body) {
-      code.push(...compileStatement(stmt, ctx))
+    const fractional = new Set<acorn.VariableDeclarator>()
+    const all = {
+      fractional,
+      said: new Map([...said].map(([at, type]) => [at + head.length, type])),
+      source,
     }
+    let ctx: CompileContext
+    let code: number[]
+    let known: number
+    do {
+      known = fractional.size
+      ctx = createContext(params, returns, moduleFunctions, all)
+      code = []
+      for (const stmt of body) code.push(...compileStatement(stmt, ctx))
+    } while (fractional.size > known)
 
     if (returns) {
       if (
@@ -2524,6 +2672,46 @@ function compileToFunction(
       error: e.message,
     }
   }
+}
+
+/**
+ * A body with the types of its variables blanked out, `let n: i32 = 0`, so that it is JavaScript and
+ * everything stays where it was; and those types, by where the variable's name starts.
+ */
+function withoutTypes(body: string): {
+  body: string
+  said: Map<number, WasmValueType>
+  wrong?: string
+} {
+  const said = new Map<number, WasmValueType>()
+  let tokens: acorn.Token[]
+  try {
+    tokens = [...acorn.tokenizer(body, { ecmaVersion: 2022 })]
+  } catch {
+    return { body, said } // the parser says what is wrong with it
+  }
+  const text = (i: number) =>
+    tokens[i] && body.slice(tokens[i].start, tokens[i].end)
+  let plain = body
+  for (let i = 1; i + 2 < tokens.length; i++) {
+    const first = ['let', 'const', 'var'].includes(text(i - 1))
+    // `a, b: i32 = 1` can only be a second variable
+    if (!first && !(text(i - 1) === ',' && text(i + 3) === '=')) continue
+    if (tokens[i].type.label !== 'name' || text(i + 1) !== ':') continue
+    const type = NUMBER_TYPES[text(i + 2)]
+    if (!type)
+      return {
+        body,
+        said,
+        wrong: `\`${text(i)}\` is a \`${text(
+          i + 2
+        )}\`, and a variable is an i32, f32 or f64 (or number)`,
+      }
+    said.set(tokens[i].start, type)
+    const [from, to] = [tokens[i + 1].start, tokens[i + 2].end]
+    plain = plain.slice(0, from) + ' '.repeat(to - from) + plain.slice(to)
+  }
+  return { body: plain, said }
 }
 
 /** `number` is an f64. */

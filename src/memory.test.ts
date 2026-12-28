@@ -21,7 +21,7 @@ wasm function both(a: Float32Array, b: Float64Array): f64 { a[0] = 1.0
   return b[0] }
 wasm function stops(xs: Float32Array, bad: f64): f64 { xs[0] = 5.0
   let i = 0
-  i = bad
+  i = Math.trunc(bad)
   return 0.0 }`
 const MB = 1024 * 1024
 const load = (memory = MB) => loadWith(kernelsIn(KERNELS), { memory })

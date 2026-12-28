@@ -79,16 +79,12 @@ const { fly, space } = await load([
     params: ['pixels: Int32Array', 'width: i32', 'height: i32', 'sx: f32', 'sy: f32', 'light: f32'],
     body: `
       if (sx <= 0 || sy <= 0 || sx >= width - 1 || sy >= height - 1) { return }
-      let x = 0
-      let y = 0
-      let v = 0
-      x = sx
-      y = sy
-      v = light
+      let x: i32 = Math.trunc(sx)
+      let y: i32 = Math.trunc(sy)
+      let v: i32 = Math.trunc(light)
       let at = y * width + x
       if (v <= (pixels[at] & 255)) { return }
-      let blue = 0
-      blue = Math.min(255, v + 40)
+      let blue: i32 = Math.min(255, v + 40)
       let colour = -16777216 | (blue << 16) | (v << 8) | v
       pixels[at] = colour
       if (v > ${BIG}) {

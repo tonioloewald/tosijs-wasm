@@ -27,6 +27,11 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
   `f32x4_abs`, `floor`, `ceil`, `trunc` and `any_true`, and results that are `i32` or `f32`.
 - **`&&` and `||` between cheap tests don't branch.** A test that reads no array and calls nothing is worked
   out at once with the one before it. The starfield's frame takes a sixth less time (Chrome, M5 Max).
+- **`let s = 0` can hold a fraction.** It was an `i32` for good, and `s = s + 0.5` three times gave 0. Now a
+  variable is an `i32` only while whole numbers are put in it. `let n: i32 = 0` says which it is.
+- **A fraction isn't dropped unless you say so**, with `Math.trunc(x)`: in an `i32` variable or parameter, an
+  index, an offset, or what a kernel returns. An `i32` argument from JavaScript has to be a whole number of 32
+  bits.
 - **`xs[i] /= 2` divides.** It added. `xs[i] *= 0.5` in an array of whole numbers gave 0.
 - **`Math.min` and `Math.max` look at every argument**, not the last two.
 - **`xs[i] = value` works out `i` first**, as JavaScript does.

@@ -121,12 +121,6 @@ describe('i32 is WebAssembly’s integer', () => {
 wasm function divide(a: i32, b: i32): f64 { return a / b }
 wasm function remainder(a: i32, b: i32): f64 { return a % b }`)
 
-  it('an argument is truncated, and wraps at 32 bits', async () => {
-    const { add } = await ints
-    expect(add(2.5, 1)).toBe(3)
-    expect(add(3e9, 0)).toBe(-1294967296)
-  })
-
   it('+ wraps', async () => {
     expect((await ints).add(2e9, 2e9)).toBe(-294967296)
   })
@@ -153,9 +147,9 @@ wasm function isOdd(n: i32): f64 { if (n == 0) return 0.0
     expect([m.isEven(10), m.isEven(7), m.isOdd(7)]).toEqual([1, 0, 1])
   })
 
-  it('an f64 given to an i32 parameter is truncated', async () => {
+  it('an f64 given to an i32 parameter is made whole first', async () => {
     const m = await load(`wasm function takesInt(n: i32): f64 { return n + 0.5 }
-wasm function caller(): f64 { return takesInt(3.7) }`)
+wasm function caller(): f64 { return takesInt(Math.trunc(3.7)) }`)
     expect(m.caller()).toBe(3.5)
   })
 
