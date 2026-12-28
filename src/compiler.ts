@@ -662,6 +662,17 @@ interface CompileContext {
    * single-block compileKernel path.
    */
   moduleFunctions: Map<string, ModuleFunctionSig>
+  /** The array parameters this body stores into itself. */
+  writes: Set<string>
+  /** Array parameters handed to another kernel, which may store into them. */
+  handsOn: HandedOn[]
+}
+
+/** `name` is passed as parameter `param` of the function at index `to`. */
+interface HandedOn {
+  name: string
+  to: number
+  param: number
 }
 
 function createContext(
@@ -683,6 +694,8 @@ function createContext(
     wat: [],
     watIndent: 1,
     moduleFunctions,
+    writes: new Set(),
+    handsOn: [],
   }
 
   // Add params to locals map
@@ -829,17 +842,46 @@ function compileStatement(
   }
 }
 
-/** Is `node` a typed-array parameter? Records the same error `arr[i]` gives when not. */
-function isTypedArrayParam(
+/** The array parameter `node` names, if it does and no inner variable hides it. */
+function arrayParam(
+  node: acorn.Node | undefined,
+  ctx: CompileContext
+): TypedParam | undefined {
+  if (node?.type !== 'Identifier') return
+  const { name } = node as acorn.Identifier
+  const index = ctx.params.findIndex((p) => p.name === name)
+  const param = ctx.params[index]
+  return param?.isArray && getLocal(ctx, name)?.index === index
+    ? param
+    : undefined
+}
+
+/**
+ * The address of the array a four-at-a-time load or store names. It must be a `Float32Array`: any
+ * other holds something else than the four floats this would read.
+ */
+function compileFloatsPointer(
+  operation: string,
   node: acorn.Expression | undefined,
   ctx: CompileContext
-): boolean {
-  const name = node?.type === 'Identifier' ? node.name : undefined
-  const param = name ? ctx.params.find((p) => p.name === name) : undefined
-  if (param?.isArray && param.arrayType) return true
-  ctx.errors.push(`${name ?? 'the pointer'} is not a typed array parameter`)
-  return false
+): number[] | undefined {
+  const param = arrayParam(node, ctx)
+  if (param?.arrayType === 'Float32Array')
+    return [Op.local_get, ...encodeULEB128(getLocal(ctx, param.name)!.index)]
+  const name =
+    node?.type === 'Identifier' ? (node as acorn.Identifier).name : undefined
+  ctx.errors.push(
+    param
+      ? `${operation} takes a Float32Array, and \`${name}\` is ${aOr(
+          param.arrayType!
+        )}`
+      : `${name ?? 'the pointer'} is not a typed array parameter`
+  )
+  return undefined
 }
+
+/** "a Float32Array", "an Int32Array" */
+const aOr = (type: string) => `${type.startsWith('Int') ? 'an' : 'a'} ${type}`
 
 /** Compile a for loop */
 function compileForLoop(
@@ -1002,19 +1044,11 @@ function inferExprType(
     case 'MemberExpression': {
       // Array access - check array type
       const member = node as acorn.MemberExpression
-      if (member.object.type === 'Identifier') {
-        const local = getLocal(ctx, (member.object as acorn.Identifier).name)
-        if (local) {
-          const param = ctx.params.find(
-            (p) => p.name === (member.object as acorn.Identifier).name
-          )
-          if (param?.arrayType) {
-            const arrayInfo = TYPED_ARRAYS[param.arrayType]
-            if (arrayInfo) return arrayInfo.elementType
-          }
-        }
-      }
-      return 'f64'
+      const param = arrayParam(member.object, ctx)
+      return (
+        (param?.arrayType && TYPED_ARRAYS[param.arrayType]?.elementType) ||
+        'f64'
+      )
     }
 
     case 'CallExpression': {
@@ -1071,6 +1105,13 @@ function compileExpression(
 
     case 'Identifier': {
       const name = (node as acorn.Identifier).name
+      if (arrayParam(node, ctx)) {
+        // Its value here would be an address, which is no number JavaScript has.
+        ctx.errors.push(
+          `\`${name}\` is an array, used as a number: read one of its elements, as in \`${name}[0]\``
+        )
+        return [Op.f64_const, ...encodeF64(0)]
+      }
       const local = getLocal(ctx, name)
       if (local) {
         return [Op.local_get, ...encodeULEB128(local.index)]
@@ -1291,6 +1332,12 @@ function compileAssignment(
   }
 
   const name = (node.left as acorn.Identifier).name
+  if (arrayParam(node.left, ctx)) {
+    ctx.errors.push(
+      `\`${name}\` is an array parameter, and can't be assigned to: it always names the array it was given`
+    )
+    return []
+  }
   const local = getLocal(ctx, name)
   if (!local) {
     ctx.errors.push(`Unknown variable: ${name}`)
@@ -1389,6 +1436,12 @@ function compileUpdate(
   }
 
   const name = (node.argument as acorn.Identifier).name
+  if (arrayParam(node.argument, ctx)) {
+    ctx.errors.push(
+      `\`${name}\` is an array parameter, and can't be assigned to: it always names the array it was given`
+    )
+    return []
+  }
   const local = getLocal(ctx, name)
   if (!local) {
     ctx.errors.push(`Unknown variable: ${name}`)
@@ -1438,9 +1491,9 @@ function compileArrayAccess(
   }
 
   const name = (node.object as acorn.Identifier).name
-  const param = ctx.params.find((p) => p.name === name)
+  const param = arrayParam(node.object, ctx)
 
-  if (!param?.isArray || !param.arrayType) {
+  if (!param?.arrayType) {
     ctx.errors.push(`${name} is not a typed array parameter`)
     return []
   }
@@ -1507,9 +1560,9 @@ function compileArrayStore(
   }
 
   const name = (target.object as acorn.Identifier).name
-  const param = ctx.params.find((p) => p.name === name)
+  const param = arrayParam(target.object, ctx)
 
-  if (!param?.isArray || !param.arrayType) {
+  if (!param?.arrayType) {
     ctx.errors.push(`${name} is not a typed array parameter`)
     return []
   }
@@ -1521,6 +1574,7 @@ function compileArrayStore(
   }
 
   ctx.needsMemory = true
+  ctx.writes.add(name)
 
   const code: number[] = []
 
@@ -1739,7 +1793,24 @@ function compileWasmFunctionCall(
   const code: number[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
-    const paramType = fn.params[i].type
+    const wanted = fn.params[i]
+    if (wanted.isArray) {
+      const given = arrayParam(arg, ctx)
+      if (given?.arrayType !== wanted.arrayType) {
+        ctx.errors.push(
+          `\`${name}\` takes ${aOr(wanted.arrayType!)} for \`${wanted.name}\`` +
+            (given ? `, got \`${given.name}\`, ${aOr(given.arrayType!)}` : '')
+        )
+        return [Op.f64_const, ...encodeF64(0)]
+      }
+      code.push(
+        Op.local_get,
+        ...encodeULEB128(getLocal(ctx, given!.name)!.index)
+      )
+      ctx.handsOn.push({ name: given!.name, to: fn.index, param: i })
+      continue
+    }
+    const paramType = wanted.type
     const argType = inferExprType(arg, ctx)
     code.push(...compileExpression(arg, ctx))
     // Insert conversion when arg type doesn't match param type.
@@ -1813,13 +1884,10 @@ function compileSIMDCall(
   switch (name) {
     case 'v128_load':
     case 'f32x4_load': {
-      // The pointer must name a typed-array PARAMETER, as for `arr[i]`. A plain JS array
-      // compiled and then trapped on the first call (the wrapper cannot pass it as a pointer).
-      if (name === 'f32x4_load' && !isTypedArrayParam(args[0], ctx)) return []
       // f32x4_load(arrayPtr, byteOffset) → v128
-      code.push(...compileExpression(args[0], ctx))
-      const ptrType = inferExprType(args[0], ctx)
-      if (ptrType === 'f64') code.push(Op.i32_trunc_f64_s)
+      const pointer = compileFloatsPointer(name, args[0], ctx)
+      if (!pointer) return []
+      code.push(...pointer)
       code.push(...compileExpression(args[1], ctx))
       const offType = inferExprType(args[1], ctx)
       if (offType === 'f64') code.push(Op.i32_trunc_f64_s)
@@ -1832,13 +1900,11 @@ function compileSIMDCall(
 
     case 'v128_store':
     case 'f32x4_store': {
-      // The pointer must name a typed-array PARAMETER, as for `arr[i]`. A plain JS array
-      // compiled and then trapped on the first call (the wrapper cannot pass it as a pointer).
-      if (name === 'f32x4_store' && !isTypedArrayParam(args[0], ctx)) return []
       // f32x4_store(arrayPtr, byteOffset, v128value) → void (push dummy for drop)
-      code.push(...compileExpression(args[0], ctx))
-      const ptrType = inferExprType(args[0], ctx)
-      if (ptrType === 'f64') code.push(Op.i32_trunc_f64_s)
+      const pointer = compileFloatsPointer(name, args[0], ctx)
+      if (!pointer) return []
+      code.push(...pointer)
+      ctx.writes.add((args[0] as acorn.Identifier).name)
       code.push(...compileExpression(args[1], ctx))
       const offType = inferExprType(args[1], ctx)
       if (offType === 'f64') code.push(Op.i32_trunc_f64_s)
@@ -2105,6 +2171,8 @@ interface CompiledFunction {
   localTypes: WasmValueType[]
   needsMemory: boolean
   hasReturn: boolean
+  writes: Set<string>
+  handsOn: HandedOn[]
 }
 
 /** Encode a single function signature as a Type-section entry body */
@@ -2166,7 +2234,7 @@ function encodeMemoryImport(): number[] {
 
 /** Build a complete WASM module containing N functions. */
 function buildMultiFunctionModule(
-  functions: CompiledFunction[],
+  functions: Omit<CompiledFunction, 'writes' | 'handsOn'>[],
   exportNames: string[]
 ): number[] {
   if (functions.length !== exportNames.length) {
@@ -2415,6 +2483,8 @@ function compileToFunction(
         localTypes: ctx.localTypes,
         needsMemory: ctx.needsMemory,
         hasReturn: ctx.hasReturn,
+        writes: ctx.writes,
+        handsOn: ctx.handsOn,
       },
       wat: disassemble(code, params, ctx.localTypes, ctx.hasReturn),
       warnings: ctx.warnings,
@@ -2474,6 +2544,11 @@ export interface KernelExport {
   params: string[]
   /** Whether this function reads/writes memory */
   needsMemory: boolean
+  /**
+   * The array parameters it may write, by itself or through a kernel it calls. Any other is only
+   * read, for certain: the compiler lets an array be used in no way it doesn't follow.
+   */
+  writes: string[]
   /** WAT disassembly */
   wat: string
   /**
@@ -2560,6 +2635,7 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
         exportName: `compute_${i}`,
         params: kernel.params,
         needsMemory: false,
+        writes: [],
         wat: `(failed: ${r.error ?? 'unknown error'})`,
         failed: true,
       })
@@ -2572,10 +2648,29 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
       exportName: `compute_${i}`,
       params: kernel.params,
       needsMemory: r.fn.needsMemory,
+      writes: [], // once they are all compiled, below
       wat: r.wat ?? '',
     })
     results.push({ id: kernel.id, success: true, exportIndex: i })
   }
+
+  // Who writes what, through the calls too: again until nothing new turns up, since kernels may call
+  // each other in a circle.
+  for (let found = true; found; ) {
+    found = false
+    for (const { writes, handsOn } of compiledFns)
+      for (const { name, to, param } of handsOn)
+        if (
+          !writes.has(name) &&
+          compiledFns[to].writes.has(compiledFns[to].params[param].name)
+        ) {
+          writes.add(name)
+          found = true
+        }
+  }
+  compiledFns.forEach(({ params, writes }, i) => {
+    exports[i].writes = params.map((p) => p.name).filter((n) => writes.has(n))
+  })
 
   if (compiledFns.length === 0) {
     return {
@@ -2663,6 +2758,8 @@ function stubFunction(sig: {
     localTypes: [],
     needsMemory: false,
     hasReturn: sig.hasReturn,
+    writes: new Set(),
+    handsOn: [],
   }
 }
 
