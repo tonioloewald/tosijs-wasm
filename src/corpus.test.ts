@@ -6,16 +6,18 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { compileKernels } from './compiler'
-import { corpus, kernelsIn, load, loadWith } from './kernels.probe'
+import { corpus, kernelsIn, load, loadFile } from './kernels.probe'
 
 let seed = 1
 const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
 const floats = (n: number) =>
   Float32Array.from({ length: n }, () => random() * 2 - 1)
 
-for (const name of ['linalg', 'nearest', 'resident', 'heat-and-noise'])
+for (const name of ['linalg', 'resident', 'heat-and-noise'])
   it(`${name}: every kernel compiles, with no warnings`, () => {
-    const { results, warnings } = compileKernels(kernelsIn(corpus(name)))
+    const { results, warnings } = compileKernels(
+      kernelsIn(corpus(`${name}.kernels`))
+    )
     expect(results.filter((r) => !r.success)).toEqual([])
     expect(warnings).toEqual([])
   })
@@ -25,7 +27,7 @@ describe('linalg', () => {
     a.reduce((sum, x, i) => sum + x * b[i], 0)
 
   it('dot and norm_sq, and the same on a part of a longer array', async () => {
-    const m = await load(corpus('linalg'))
+    const m = await load(corpus('linalg.kernels'))
     for (const n of [4, 16, 64, 256]) {
       const a = floats(n)
       const b = floats(n)
@@ -41,7 +43,7 @@ describe('linalg', () => {
 
 describe('resident', () => {
   it('dots: every row of a table against one query', async () => {
-    const m = await load(corpus('resident'))
+    const m = await load(corpus('resident.kernels'))
     const [rows, width] = [50, 64]
     const table = m.buffer(Float32Array, rows * width)
     table.set(floats(rows * width))
@@ -181,7 +183,7 @@ function pack(triangles: Point[][], cells: number, room: any) {
 
 describe('nearest', () => {
   it('agrees with JavaScript to 0.02 mm, near a body, on it and far from it', async () => {
-    const m = await load(corpus('nearest'))
+    const m = await loadFile(corpus('nearest.kernels.ts'))
     const triangles = body(24)
     const room = m.space()
     const { start, G, box, dims } = pack(triangles, 8, room)
@@ -228,7 +230,7 @@ describe('nearest', () => {
 
   it('many bodies, one after another, in room for one', async () => {
     const triangles = body(24)
-    const m = await loadWith(kernelsIn(corpus('nearest')), {
+    const m = await loadFile(corpus('nearest.kernels.ts'), {
       memory: 1024 * 1024,
     })
     const far = new Float32Array([4, -3, 2])

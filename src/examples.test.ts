@@ -2,7 +2,7 @@
 import { expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadWith } from './kernels.probe'
+import { loadFile } from './kernels.probe'
 
 /** What an example's code declares before `until`, where it starts to need a page. */
 async function example(name: string, until: string, wanted: string[]) {
@@ -17,7 +17,7 @@ async function example(name: string, until: string, wanted: string[]) {
   return new Function(
     'load',
     `return (async () => { ${body}; return { ${wanted} } })()`
-  )((kernels: any[]) => loadWith(kernels.map((k) => ({ ...k, id: k.name }))))
+  )(loadFile)
 }
 
 let seed = 3

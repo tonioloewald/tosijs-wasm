@@ -14,86 +14,82 @@ const STARS = 500000 // to start with; the slider goes to MOST
 const MOST = 2000000
 const SPEED = 3 // how far a star comes towards you in a frame
 const STEER = 12 // how hard the pointer steers
-const BIG = 150 // from 0 to 255: a star brighter than this takes four pixels
 
-const DEPTH = 1000 // how far away the furthest star is
-const SIZE = 1000 // stars are from -SIZE to SIZE across, and come round again
+// A file of kernels, as it would stand in stars.kernels.ts. Here it is compiled in the page.
+const { fly, space, SIZE, DEPTH, BIG } = await load(`
+export const BIG = 150 // from 0 to 255: a star brighter than this takes four pixels
+export const DEPTH = 1000 // how far away the furthest star is
+export const SIZE = 1000 // stars are from -SIZE to SIZE across, and come round again
 
-const { fly, space } = await load([
-  {
-    name: 'fly',
-    params: [
-      'xs: Float32Array', 'ys: Float32Array', 'zs: Float32Array', 'n: i32',
-      'dx: f32', 'dy: f32', 'dz: f32',
-      'pixels: Int32Array', 'width: i32', 'height: i32',
-    ],
-    body: `
-      let far = f32x4_splat(${DEPTH})
-      let edge = f32x4_splat(${SIZE})
-      let minus = f32x4_splat(${-SIZE})
-      let across = f32x4_splat(${SIZE * 2})
-      let one = f32x4_splat(1)
-      let vx = f32x4_splat(dx)
-      let vy = f32x4_splat(dy)
-      let vz = f32x4_splat(dz)
-      let zoom = f32x4_splat(Math.max(width, height) * 0.7)
-      let zero = f32x4_splat(0)
-      let right = f32x4_splat(width - 1)
-      let bottom = f32x4_splat(height - 1)
-      let midX = f32x4_splat(width / 2)
-      let midY = f32x4_splat(height / 2)
-      for (let i = 0; i < n; i += 4) {
-        let at = i * 4
-        // move, and bring round what has left
-        let x = f32x4_add(f32x4_load(xs, at), vx)
-        x = f32x4_select(f32x4_gt(x, edge), f32x4_sub(x, across), x)
-        x = f32x4_select(f32x4_lt(x, minus), f32x4_add(x, across), x)
-        let y = f32x4_add(f32x4_load(ys, at), vy)
-        y = f32x4_select(f32x4_gt(y, edge), f32x4_sub(y, across), y)
-        y = f32x4_select(f32x4_lt(y, minus), f32x4_add(y, across), y)
-        let z = f32x4_sub(f32x4_load(zs, at), vz)
-        z = f32x4_select(f32x4_lt(z, one), f32x4_add(z, far), z)
-        f32x4_store(xs, at, x)
-        f32x4_store(ys, at, y)
-        f32x4_store(zs, at, z)
-        // where it is in the picture, and how bright
-        let scale = f32x4_div(zoom, z)
-        let sx = f32x4_add(f32x4_mul(x, scale), midX)
-        let sy = f32x4_add(f32x4_mul(y, scale), midY)
-        // how far inside the nearest edge; below 0 is outside, and most stars are
-        let inside = f32x4_min(
-          f32x4_min(sx, f32x4_sub(right, sx)),
-          f32x4_min(sy, f32x4_sub(bottom, sy)))
-        if (!f32x4_any_true(f32x4_gt(inside, zero))) { continue }
-        let near = f32x4_sub(one, f32x4_div(z, far))
-        let light = f32x4_mul(f32x4_mul(near, near), f32x4_splat(255))
-        plot(pixels, width, height, f32x4_extract_lane(sx, 0), f32x4_extract_lane(sy, 0), f32x4_extract_lane(light, 0))
-        plot(pixels, width, height, f32x4_extract_lane(sx, 1), f32x4_extract_lane(sy, 1), f32x4_extract_lane(light, 1))
-        plot(pixels, width, height, f32x4_extract_lane(sx, 2), f32x4_extract_lane(sy, 2), f32x4_extract_lane(light, 2))
-        plot(pixels, width, height, f32x4_extract_lane(sx, 3), f32x4_extract_lane(sy, 3), f32x4_extract_lane(light, 3))
-      }`,
-  },
-  {
-    // the brightest star wins a pixel; a near one takes four
-    name: 'plot',
-    params: ['pixels: Int32Array', 'width: i32', 'height: i32', 'sx: f32', 'sy: f32', 'light: f32'],
-    body: `
-      if (sx <= 0 || sy <= 0 || sx >= width - 1 || sy >= height - 1) { return }
-      let x: i32 = Math.trunc(sx)
-      let y: i32 = Math.trunc(sy)
-      let v: i32 = Math.trunc(light)
-      let at = y * width + x
-      if (v <= (pixels[at] & 255)) { return }
-      let blue: i32 = Math.min(255, v + 40)
-      let colour = -16777216 | (blue << 16) | (v << 8) | v
-      pixels[at] = colour
-      if (v > ${BIG}) {
-        pixels[at + 1] = colour
-        pixels[at + width] = colour
-        pixels[at + width + 1] = colour
-      }`,
-  },
-], { memory: MOST * 12 + 1920 * 1920 * 4 + 65536 }) // three numbers a star, and the largest picture
+export function fly(
+  xs: Float32Array, ys: Float32Array, zs: Float32Array, n: i32,
+  dx: f32, dy: f32, dz: f32,
+  pixels: Int32Array, width: i32, height: i32
+): void {
+  let far = f32x4_splat(DEPTH)
+  let edge = f32x4_splat(SIZE)
+  let minus = f32x4_splat(-SIZE)
+  let across = f32x4_splat(SIZE * 2)
+  let one = f32x4_splat(1)
+  let vx = f32x4_splat(dx)
+  let vy = f32x4_splat(dy)
+  let vz = f32x4_splat(dz)
+  let zoom = f32x4_splat(Math.max(width, height) * 0.7)
+  let zero = f32x4_splat(0)
+  let right = f32x4_splat(width - 1)
+  let bottom = f32x4_splat(height - 1)
+  let midX = f32x4_splat(width / 2)
+  let midY = f32x4_splat(height / 2)
+  for (let i = 0; i < n; i += 4) {
+    let at = i * 4
+    // move, and bring round what has left
+    let x = f32x4_add(f32x4_load(xs, at), vx)
+    x = f32x4_select(f32x4_gt(x, edge), f32x4_sub(x, across), x)
+    x = f32x4_select(f32x4_lt(x, minus), f32x4_add(x, across), x)
+    let y = f32x4_add(f32x4_load(ys, at), vy)
+    y = f32x4_select(f32x4_gt(y, edge), f32x4_sub(y, across), y)
+    y = f32x4_select(f32x4_lt(y, minus), f32x4_add(y, across), y)
+    let z = f32x4_sub(f32x4_load(zs, at), vz)
+    z = f32x4_select(f32x4_lt(z, one), f32x4_add(z, far), z)
+    f32x4_store(xs, at, x)
+    f32x4_store(ys, at, y)
+    f32x4_store(zs, at, z)
+    // where it is in the picture, and how bright
+    let scale = f32x4_div(zoom, z)
+    let sx = f32x4_add(f32x4_mul(x, scale), midX)
+    let sy = f32x4_add(f32x4_mul(y, scale), midY)
+    // how far inside the nearest edge; below 0 is outside, and most stars are
+    let inside = f32x4_min(
+      f32x4_min(sx, f32x4_sub(right, sx)),
+      f32x4_min(sy, f32x4_sub(bottom, sy)))
+    if (!f32x4_any_true(f32x4_gt(inside, zero))) { continue }
+    let near = f32x4_sub(one, f32x4_div(z, far))
+    let light = f32x4_mul(f32x4_mul(near, near), f32x4_splat(255))
+    plot(pixels, width, height, f32x4_extract_lane(sx, 0), f32x4_extract_lane(sy, 0), f32x4_extract_lane(light, 0))
+    plot(pixels, width, height, f32x4_extract_lane(sx, 1), f32x4_extract_lane(sy, 1), f32x4_extract_lane(light, 1))
+    plot(pixels, width, height, f32x4_extract_lane(sx, 2), f32x4_extract_lane(sy, 2), f32x4_extract_lane(light, 2))
+    plot(pixels, width, height, f32x4_extract_lane(sx, 3), f32x4_extract_lane(sy, 3), f32x4_extract_lane(light, 3))
+  }
+}
+
+// the brightest star wins a pixel; a near one takes four
+function plot(pixels: Int32Array, width: i32, height: i32, sx: f32, sy: f32, light: f32): void {
+  if (sx <= 0 || sy <= 0 || sx >= width - 1 || sy >= height - 1) { return }
+  let x: i32 = Math.trunc(sx)
+  let y: i32 = Math.trunc(sy)
+  let v: i32 = Math.trunc(light)
+  let at = y * width + x
+  if (v <= (pixels[at] & 255)) { return }
+  let blue: i32 = Math.min(255, v + 40)
+  let colour = -16777216 | (blue << 16) | (v << 8) | v
+  pixels[at] = colour
+  if (v > BIG) {
+    pixels[at + 1] = colour
+    pixels[at + width] = colour
+    pixels[at + width + 1] = colour
+  }
+}
+`, { memory: MOST * 12 + 1920 * 1920 * 4 + 65536 }) // three numbers a star, and the largest picture
 
 // The same in JavaScript, one star at a time, and in one function so that nothing is in its way.
 function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {

@@ -3,12 +3,18 @@
   "version": "0.1.0-rc.0",
   "description": "WebAssembly kernels beside your TypeScript, with SIMD and no toolchain.",
   "type": "module",
+  "bin": {
+    "tosijs-wasm": "dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "bun": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./kernel": {
+      "types": "./dist/kernel.d.ts"
     }
   },
   "sideEffects": false,

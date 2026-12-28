@@ -21,20 +21,19 @@ this package, so there is time to get the shape right.
 | Kernels to bytes (`src/compiler.ts`) | Works. From tjs-lang almost as it was |
 | Bytes to a `.ts` module (`src/module.ts`) | Works |
 | Memory: given back, its size chosen, copied only where needed | Works (`src/memory.test.ts`) |
-| **Reading kernels out of a `.ts` file** | **Not built.** Three ways are proposed on [#6031](https://virta.tosijs.net/?6031); the owner chooses |
-| **The command that writes the module beside it** | **Not built** |
+| Reading a file of kernels, `x.kernels.ts` (`src/read.ts`), with its types (`src/kernel.ts`) | Works |
+| The command that writes `x.wasm.ts` beside it (`src/command.ts`) | Works |
 | Checking a kernel against its JavaScript version | Not built |
 | The language: `docs/kernels.md`, run against JavaScript in `src/language.test.ts` | Works |
 
 `src/kernels.probe.ts` reads tjs-lang's `wasm function` notation so that the tests can run real kernels.
-It is for the tests. Don't ship it or grow it into the reader.
+It is for the tests: don't ship it.
 
-## Decide with the owner first
+## Decided by the owner
 
-**How a kernel is written in a TypeScript file.** Everything else follows from it, and it is hard to
-change later. What is settled: `tsc` and an editor must accept the file with nothing from us, and the
-number types have to be said, because `number` can't tell `i32`, `f32` and `f64` apart. Put two or three
-ways side by side, each with tosijs-3d's `nearest` written out, and recommend one.
+**A kernel is written in a file of its own**, `nearest.kernels.ts`, where every function is a kernel
+([#6031](https://virta.tosijs.net/?6031), 2026-12-29). `tsc` and an editor accept it with only the types from
+`tosijs-wasm/kernel`, and nothing of ours is left in what a library ships.
 
 ## Rules that are decided
 

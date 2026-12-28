@@ -2,7 +2,55 @@
 
 # Kernels
 
-What a kernel may contain, what its numbers mean, and what the module written for it does.
+How to write one, what it may contain, what its numbers mean, and what the module written for it does.
+
+## A file of kernels
+
+Kernels live in a file whose name ends in `.kernels.ts`. `tosijs-wasm` writes a module beside it, and that is
+what you import: `nearest.kernels.ts` gives `nearest.wasm.ts`.
+
+```typescript
+import type { f64, i32 } from 'tosijs-wasm/kernel'
+
+export const WIDTH = 4 // the module exports it too
+
+/** The length of row `row`. */
+export function length(rows: Float32Array, row: i32): f64 {
+  let sum = 0
+  for (let i = 0; i < WIDTH; i++) sum += square(rows[row * WIDTH + i])
+  return Math.sqrt(sum)
+}
+
+function square(x: f64): f64 {
+  return x * x
+}
+```
+
+- **Every function is a kernel.** One without `export` can only be called by the others.
+- **It says all its types**: each parameter's, and what it returns, `void` included.
+- **`const` at the top is a number** with a name: numbers, arithmetic, the constants above it, and `Math.PI`
+  and its like. It means what the number would mean written out, so `4` is an `i32` and `4.0` an `f64`. Say
+  `const X: f32 = 0.1` to choose.
+- **`import type` is the only import.** That line brings the types and the `f32x4_*` operations, for your
+  editor and `tsc`. It leaves nothing behind when the program runs.
+- **`xs[i]!` is fine**, if your `tsc` asks for it.
+- **`const MEMORY = 1024 * 1024`** is the module's room in bytes. See Memory below.
+
+Anything else is refused, with its line.
+
+**Import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
+run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.
+
+## The command
+
+`tosijs-wasm [--check] [file or folder …]`
+
+With no file or folder, it looks through the folder it is run in, but not in `node_modules` or those that start
+with a dot. It writes a module only when it changed, and never over a file it didn't write. A mistake is
+reported as `file:line`, and it exits with 1.
+
+`--check` writes nothing and fails if a module is missing or old. It is for CI. If you use a formatter, have it
+leave `*.wasm.ts` alone, or `--check` will find the modules changed.
 
 ## What it may contain
 
@@ -81,7 +129,7 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 | --- | --- |
 | `f32x4_splat(x)` | four copies of `x` |
 | `f32x4_load(xs, offset)`, `f32x4_store(xs, offset, v)` | four elements of a `Float32Array`. **The offset is in bytes:** element `i` is at `i * 4` |
-| `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a constant number |
+| `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a number written out or a constant |
 | `f32x4_add`, `sub`, `mul`, `div`, `min`, `max` | of two |
 | `f32x4_neg`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` | of one |
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
@@ -96,9 +144,11 @@ at a time.
 
 ## The module
 
-`writeModule(kernels, { memory })` gives a TypeScript file that imports nothing. It exports:
+What is written is a TypeScript file that imports nothing. It exports:
 
-- **each kernel**, as an ordinary function. Its comment says which arrays it writes
+- **each kernel** the file exports, as an ordinary function. Above it is your `/** comment */`, and which arrays
+  it writes
+- **each constant** the file exports
 - **`space()`**: room for arrays that belong together, which can be given back
 - **`buffer(Type, length)`**: an array in the kernels' memory for good
 - **`ready`**: a promise. Kernels can usually be called at once, but a browser may refuse to load a
@@ -139,6 +189,18 @@ body.free() // the room is used again
 - A part of a buffer (`cells.subarray(4)`). Pass the buffer, and where to start as a number.
 - Two different arrays that share memory, when the kernel writes to one. The same array twice is fine.
 
-**`memory` is the module's room in bytes**, 64 MB unless you say, and 2 GB at most. It never grows. When
+**`MEMORY` is the module's room in bytes**, 64 MB unless the file says, and 2 GB at most. It never grows. When
 an array doesn't fit, the call or `buffer` throws a `RangeError` that says how large the largest free
 piece is.
+
+## From a program
+
+`readKernels(text, name)` reads the text of such a file, and `writeModule(kernels, options)` gives the text of
+its module. The examples on this site do that in the page:
+
+```typescript
+import { readKernels, writeModule } from 'tosijs-wasm'
+
+const { kernels, options } = readKernels(source, 'nearest.kernels.ts')
+const module = writeModule(kernels, options)
+```

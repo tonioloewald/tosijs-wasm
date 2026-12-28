@@ -1,7 +1,7 @@
-/** Builds what npm ships: `dist/index.js` and its types. */
+/** Builds what npm ships: `dist/index.js`, the command, and the types. */
 import { buildSync } from 'esbuild'
 import { gzipSync } from 'node:zlib'
-import { readFileSync, rmSync } from 'node:fs'
+import { chmodSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dir, '..')
@@ -18,6 +18,17 @@ buildSync({
   sourcemap: true,
   external: ['acorn'],
 })
+buildSync({
+  entryPoints: [join(ROOT, 'src/cli.ts')],
+  outfile: join(ROOT, 'dist/cli.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  minify: true,
+  external: ['acorn'],
+})
+chmodSync(join(ROOT, 'dist/cli.js'), 0o755)
 const bytes = readFileSync(out)
 console.log(
   `dist/index.js: ${(bytes.length / 1000).toFixed(0)} KB, ${(

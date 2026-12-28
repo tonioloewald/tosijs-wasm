@@ -7,8 +7,14 @@
 The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compileKernels`, and
 `writeModule`, which writes a TypeScript module that loads what was compiled.
 
+- **Kernels are written in a TypeScript file**, `nearest.kernels.ts`. The command, `tosijs-wasm`, writes
+  `nearest.wasm.ts` beside it. `tosijs-wasm/kernel` has the types, for your editor and `tsc`.
+- **A kernel can use the number constants of its file** by name.
+- **A mistake is reported with its line.**
+
 ### If you use kernels from tjs-lang
 
+- **`wasm function` becomes `function`**, in a `.kernels.ts` file, and says what it returns, `void` included.
 - **A type it doesn't know is refused.** It meant `f64`, so `n: I32` compiled and gave wrong answers.
 - **`Int8Array`, `Int16Array` and `Uint16Array` work.** They compiled, but calls read zeros.
 - **`Uint32Array` and `Uint8ClampedArray` are refused**, because they would give wrong numbers.

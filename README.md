@@ -6,9 +6,8 @@ Write a small function over typed arrays beside the TypeScript that uses it, and
 four numbers at a time if you want it. There is no toolchain to install: it brings one small
 dependency (acorn), and what it writes imports nothing.
 
-> **Not released yet.** The compiler works and is tested; it comes from
-> [tjs-lang](https://www.npmjs.com/package/tjs-lang). The part you would use, writing a kernel in a
-> `.ts` file and running one command, is not built.
+> **Not released yet.** It works and is tested, but it isn't on npm. The compiler comes from
+> [tjs-lang](https://www.npmjs.com/package/tjs-lang).
 
 **See it run:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars, and
 [vector search](https://wasm.tosijs.net/vector-search/). Both compile their kernels in the page, and you can
@@ -27,32 +26,29 @@ points at a time (Chrome, on a Mac):
 
 Better JavaScript took the same search from 109 ms to 19, so try that first.
 
-## What works today
+## How to use it
 
-`writeModule` takes kernels and gives back the text of a TypeScript module. Commit it, import it, and
-let `tsc` or a bundler do what it does with any other file.
+**1. Write the kernels in a file of their own**, `vectors.kernels.ts`. It is TypeScript, so your editor and
+`tsc` check it:
 
 ```typescript
-import { writeModule } from 'tosijs-wasm'
+import type { f64, i32 } from 'tosijs-wasm/kernel'
 
-const text = writeModule([
-  {
-    id: 'dot',
-    name: 'dot',
-    params: ['a: Float32Array', 'b: Float32Array', 'n: i32'],
-    returnType: 'f64',
-    body: `
-      let sum = f32x4_splat(0.0)
-      for (let i = 0; i < n; i += 4) {
-        sum = f32x4_add(sum, f32x4_mul(f32x4_load(a, i * 4), f32x4_load(b, i * 4)))
-      }
-      return f32x4_extract_lane(sum, 0) + f32x4_extract_lane(sum, 1)
-           + f32x4_extract_lane(sum, 2) + f32x4_extract_lane(sum, 3)`,
-  },
-])
+/** The dot product. `n` is a multiple of four. */
+export function dot(a: Float32Array, b: Float32Array, n: i32): f64 {
+  let sum = f32x4_splat(0)
+  for (let i = 0; i < n; i += 4) {
+    sum = f32x4_add(sum, f32x4_mul(f32x4_load(a, i * 4), f32x4_load(b, i * 4)))
+  }
+  return f32x4_extract_lane(sum, 0) + f32x4_extract_lane(sum, 1)
+    + f32x4_extract_lane(sum, 2) + f32x4_extract_lane(sum, 3)
+}
 ```
 
-The module has one export for each kernel, and `space`, `buffer` and `ready`:
+**2. Run `bunx tosijs-wasm`** (or `npx`). It writes `vectors.wasm.ts` beside it. Commit both: the second
+imports nothing, and `tsc` and bundlers treat it as any other file.
+
+**3. Import what it wrote:**
 
 ```typescript
 import { dot, space } from './vectors.wasm'
@@ -62,6 +58,8 @@ const a = body.keep(new Float32Array(1024)) // copied in once, for every call
 dot(a, new Float32Array(1024), 1024) // any other array is copied in for the call
 body.free() // gives the room back
 ```
+
+In CI, `tosijs-wasm --check` fails if you changed a kernel and didn't run it again.
 
 [docs/kernels.md](docs/kernels.md) says what a kernel may contain, what its numbers mean, and what the
 limits are. Keeping data in the kernels' memory can matter more than the kernel: its Memory section says how.

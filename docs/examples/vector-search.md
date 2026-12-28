@@ -16,43 +16,40 @@ const TABLES = [
   [2000, 1536],
 ]
 
-const { search, space } = await load([
-  {
-    name: 'search',
-    params: ['table: Float32Array', 'query: Float32Array', 'rows: i32', 'width: i32'],
-    returnType: 'i32',
-    body: `
-      let best = -1
-      let most = -2.0
-      let q = 0.0
-      for (let k = 0; k < width; k++) { q += query[k] * query[k] }
-      for (let row = 0; row < rows; row++) {
-        let dots = f32x4_splat(0.0)
-        let squares = f32x4_splat(0.0)
-        let dots2 = f32x4_splat(0.0)
-        let squares2 = f32x4_splat(0.0)
-        for (let k = 0; k < width; k += 8) {
-          let at = (row * width + k) * 4
-          let a = f32x4_load(table, at)
-          let b = f32x4_load(table, at + 16)
-          dots = f32x4_add(dots, f32x4_mul(a, f32x4_load(query, k * 4)))
-          dots2 = f32x4_add(dots2, f32x4_mul(b, f32x4_load(query, k * 4 + 16)))
-          squares = f32x4_add(squares, f32x4_mul(a, a))
-          squares2 = f32x4_add(squares2, f32x4_mul(b, b))
-        }
-        let d = f32x4_add(dots, dots2)
-        let s = f32x4_add(squares, squares2)
-        let dot = f32x4_extract_lane(d, 0) + f32x4_extract_lane(d, 1)
-          + f32x4_extract_lane(d, 2) + f32x4_extract_lane(d, 3)
-        let square = q * (f32x4_extract_lane(s, 0) + f32x4_extract_lane(s, 1)
-          + f32x4_extract_lane(s, 2) + f32x4_extract_lane(s, 3))
-        let score = square > 0 ? dot / Math.sqrt(square) : -2.0
-        if (score > most) { most = score
-          best = row }
-      }
-      return best`,
-  },
-])
+// A file of kernels, as it would stand in search.kernels.ts. Here it is compiled in the page.
+const { search, space } = await load(`
+export function search(table: Float32Array, query: Float32Array, rows: i32, width: i32): i32 {
+  let best = -1
+  let most = -2.0
+  let q = 0.0
+  for (let k = 0; k < width; k++) { q += query[k] * query[k] }
+  for (let row = 0; row < rows; row++) {
+    let dots = f32x4_splat(0.0)
+    let squares = f32x4_splat(0.0)
+    let dots2 = f32x4_splat(0.0)
+    let squares2 = f32x4_splat(0.0)
+    for (let k = 0; k < width; k += 8) {
+      let at = (row * width + k) * 4
+      let a = f32x4_load(table, at)
+      let b = f32x4_load(table, at + 16)
+      dots = f32x4_add(dots, f32x4_mul(a, f32x4_load(query, k * 4)))
+      dots2 = f32x4_add(dots2, f32x4_mul(b, f32x4_load(query, k * 4 + 16)))
+      squares = f32x4_add(squares, f32x4_mul(a, a))
+      squares2 = f32x4_add(squares2, f32x4_mul(b, b))
+    }
+    let d = f32x4_add(dots, dots2)
+    let s = f32x4_add(squares, squares2)
+    let dot = f32x4_extract_lane(d, 0) + f32x4_extract_lane(d, 1)
+      + f32x4_extract_lane(d, 2) + f32x4_extract_lane(d, 3)
+    let square = q * (f32x4_extract_lane(s, 0) + f32x4_extract_lane(s, 1)
+      + f32x4_extract_lane(s, 2) + f32x4_extract_lane(s, 3))
+    let score = square > 0 ? dot / Math.sqrt(square) : -2.0
+    if (score > most) { most = score
+      best = row }
+  }
+  return best
+}
+`)
 
 // The best JavaScript we have for it: four sums at once, so that none waits for the last.
 function searchJS(table, query, rows, width) {

@@ -2,20 +2,27 @@
 import { expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ARRAY_TYPES } from './compiler'
-import { load, refusal } from './kernels.probe'
+import { ARRAY_TYPES, OPERATIONS } from './compiler'
+import { load, loadFile, refusal } from './kernels.probe'
 
 const page = (path: string) =>
   readFileSync(join(import.meta.dir, '..', path), 'utf8')
 
-it('the README’s kernel compiles and gives the right answer', async () => {
-  const code = /```typescript\nimport \{ writeModule.*?\n([\s\S]*?)```/.exec(
-    page('README.md')
-  )![1]
-  const kernels = new Function('writeModule', `${code}; return text`)(
-    (given: unknown) => given
+/** The files of kernels a page shows. */
+const filesIn = (path: string) =>
+  [...page(path).matchAll(/```typescript\n(import type[\s\S]*?)```/g)].map(
+    (m) => m[1]
   )
-  const { dot, buffer } = await load(kernels)
+
+it('the file of kernels in docs/kernels.md does what it says', async () => {
+  const m = await loadFile(filesIn('docs/kernels.md')[0])
+  expect(m.WIDTH).toBe(4)
+  expect(m.length([9, 9, 9, 9, 3, 0, 4, 0], 1)).toBe(5)
+  expect(m.square).toBeUndefined()
+})
+
+it('the README’s kernel compiles and gives the right answer', async () => {
+  const { dot, buffer } = await loadFile(filesIn('README.md')[0])
   const a = buffer(Float32Array, 1024)
   a.fill(2)
   expect(dot(a, new Float32Array(1024).fill(3), 1024)).toBe(6144)
@@ -100,4 +107,9 @@ it('everything it says is missing is refused, by name', () => {
 it('it lists the arrays a kernel can take', () => {
   const row = /^\| (`Float32Array`.*?) \|/m.exec(page('docs/kernels.md'))![1]
   expect(row.match(/\w+/g)).toEqual([...ARRAY_TYPES])
+})
+
+it('the types offer the operations the compiler has, and no other', () => {
+  const declared = page('src/kernel.ts').match(/(?<=function )\w+(?=\()/g)!
+  expect([...declared].sort()).toEqual([...OPERATIONS].sort())
 })

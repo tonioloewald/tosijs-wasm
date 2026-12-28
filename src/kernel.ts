@@ -1,0 +1,131 @@
+/**
+ * The types a file of kernels is written with: `import type { f64, i32 } from 'tosijs-wasm/kernel'`.
+ *
+ * They are for the editor and `tsc`, and there is nothing here to run. To `tsc` the three are all
+ * `number`; the compiler tells them apart. The vector operations are global, because importing them
+ * would leave an import behind in what `tsc` writes.
+ */
+
+/** A 32-bit integer, with WebAssembly's arithmetic: it wraps round. */
+export type i32 = number
+/** A number in single precision. */
+export type f32 = number
+/** A number, as in JavaScript. */
+export type f64 = number
+
+declare const lanes: unique symbol
+interface Lanes<Kind extends string> {
+  readonly [lanes]: Kind
+}
+
+declare global {
+  /** Four single-precision numbers, handled together. */
+  type f32x4 = Lanes<'f32x4'>
+  /** Two double-precision numbers, handled together. */
+  type f64x2 = Lanes<'f64x2'>
+  /** Four answers, true or false, from comparing two `f32x4`. */
+  type mask32x4 = Lanes<'mask32x4'>
+  /** Two answers, true or false, from comparing two `f64x2`. */
+  type mask64x2 = Lanes<'mask64x2'>
+
+  /** Four copies of `x`. */
+  function f32x4_splat(x: number): f32x4
+  /** Four elements of `xs`. The offset is in bytes: element `i` is at `i * 4`. */
+  function f32x4_load(xs: Float32Array, offset: number): f32x4
+  /** Puts four elements in `xs`. The offset is in bytes: element `i` is at `i * 4`. */
+  function f32x4_store(xs: Float32Array, offset: number, v: f32x4): void
+  /** One of the four, by a constant number. */
+  function f32x4_extract_lane(v: f32x4, lane: number): number
+  /** `v` with `x` for one of the four, by a constant number. */
+  function f32x4_replace_lane(v: f32x4, lane: number, x: number): f32x4
+  /** `-v`. */
+  function f32x4_neg(v: f32x4): f32x4
+  /** `Math.abs` of each. */
+  function f32x4_abs(v: f32x4): f32x4
+  /** `Math.sqrt` of each. */
+  function f32x4_sqrt(v: f32x4): f32x4
+  /** `Math.floor` of each. */
+  function f32x4_floor(v: f32x4): f32x4
+  /** `Math.ceil` of each. */
+  function f32x4_ceil(v: f32x4): f32x4
+  /** `Math.trunc` of each. */
+  function f32x4_trunc(v: f32x4): f32x4
+  /** `a + b` of each. */
+  function f32x4_add(a: f32x4, b: f32x4): f32x4
+  /** `a - b` of each. */
+  function f32x4_sub(a: f32x4, b: f32x4): f32x4
+  /** `a * b` of each. */
+  function f32x4_mul(a: f32x4, b: f32x4): f32x4
+  /** `a / b` of each. */
+  function f32x4_div(a: f32x4, b: f32x4): f32x4
+  /** `Math.min(a, b)` of each. */
+  function f32x4_min(a: f32x4, b: f32x4): f32x4
+  /** `Math.max(a, b)` of each. */
+  function f32x4_max(a: f32x4, b: f32x4): f32x4
+  /** `a === b` for each. */
+  function f32x4_eq(a: f32x4, b: f32x4): mask32x4
+  /** `a !== b` for each. */
+  function f32x4_ne(a: f32x4, b: f32x4): mask32x4
+  /** `a < b` for each. */
+  function f32x4_lt(a: f32x4, b: f32x4): mask32x4
+  /** `a <= b` for each. */
+  function f32x4_le(a: f32x4, b: f32x4): mask32x4
+  /** `a > b` for each. */
+  function f32x4_gt(a: f32x4, b: f32x4): mask32x4
+  /** `a >= b` for each. */
+  function f32x4_ge(a: f32x4, b: f32x4): mask32x4
+  /** From `a` where the mask is true, from `b` where it isn’t. */
+  function f32x4_select(mask: mask32x4, a: f32x4, b: f32x4): f32x4
+  /** 1 if any of the four is true. */
+  function f32x4_any_true(mask: mask32x4): number
+  /** Two copies of `x`. */
+  function f64x2_splat(x: number): f64x2
+  /** Two elements of `xs`. The offset is in bytes: element `i` is at `i * 8`. */
+  function f64x2_load(xs: Float64Array, offset: number): f64x2
+  /** Puts two elements in `xs`. The offset is in bytes: element `i` is at `i * 8`. */
+  function f64x2_store(xs: Float64Array, offset: number, v: f64x2): void
+  /** One of the two, by a constant number. */
+  function f64x2_extract_lane(v: f64x2, lane: number): number
+  /** `v` with `x` for one of the two, by a constant number. */
+  function f64x2_replace_lane(v: f64x2, lane: number, x: number): f64x2
+  /** `-v`. */
+  function f64x2_neg(v: f64x2): f64x2
+  /** `Math.abs` of each. */
+  function f64x2_abs(v: f64x2): f64x2
+  /** `Math.sqrt` of each. */
+  function f64x2_sqrt(v: f64x2): f64x2
+  /** `Math.floor` of each. */
+  function f64x2_floor(v: f64x2): f64x2
+  /** `Math.ceil` of each. */
+  function f64x2_ceil(v: f64x2): f64x2
+  /** `Math.trunc` of each. */
+  function f64x2_trunc(v: f64x2): f64x2
+  /** `a + b` of each. */
+  function f64x2_add(a: f64x2, b: f64x2): f64x2
+  /** `a - b` of each. */
+  function f64x2_sub(a: f64x2, b: f64x2): f64x2
+  /** `a * b` of each. */
+  function f64x2_mul(a: f64x2, b: f64x2): f64x2
+  /** `a / b` of each. */
+  function f64x2_div(a: f64x2, b: f64x2): f64x2
+  /** `Math.min(a, b)` of each. */
+  function f64x2_min(a: f64x2, b: f64x2): f64x2
+  /** `Math.max(a, b)` of each. */
+  function f64x2_max(a: f64x2, b: f64x2): f64x2
+  /** `a === b` for each. */
+  function f64x2_eq(a: f64x2, b: f64x2): mask64x2
+  /** `a !== b` for each. */
+  function f64x2_ne(a: f64x2, b: f64x2): mask64x2
+  /** `a < b` for each. */
+  function f64x2_lt(a: f64x2, b: f64x2): mask64x2
+  /** `a <= b` for each. */
+  function f64x2_le(a: f64x2, b: f64x2): mask64x2
+  /** `a > b` for each. */
+  function f64x2_gt(a: f64x2, b: f64x2): mask64x2
+  /** `a >= b` for each. */
+  function f64x2_ge(a: f64x2, b: f64x2): mask64x2
+  /** From `a` where the mask is true, from `b` where it isn’t. */
+  function f64x2_select(mask: mask64x2, a: f64x2, b: f64x2): f64x2
+  /** 1 if any of the two is true. */
+  function f64x2_any_true(mask: mask64x2): number
+}

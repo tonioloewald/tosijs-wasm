@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test'
 import { compileKernels } from './compiler'
 import { corpus, kernelsIn, load, refusal } from './kernels.probe'
+import { readKernels } from './read'
 
 const writes = (text: string) =>
   Object.fromEntries(
@@ -40,7 +41,8 @@ wasm function reads(z: Float32Array): f64 { return z[0] }`)
   })
 
   it('nearest writes its two results and nothing else', () => {
-    expect(writes(corpus('nearest'))).toEqual({ nearest: ['out', 'tri'] })
+    const { kernels } = readKernels(corpus('nearest.kernels.ts'))
+    expect(compileKernels(kernels).exports[0].writes).toEqual(['out', 'tri'])
   })
 })
 

@@ -24,6 +24,10 @@ export interface ModuleOptions {
    * 2 GB at most. It is asked for when the module loads.
    */
   memory?: number
+  /** Numbers the module exports beside the kernels. */
+  constants?: Record<string, number>
+  /** The file the kernels are from. The module names it, and so do messages. */
+  from?: string
 }
 
 const PAGE = 65536
@@ -32,92 +36,111 @@ const MOST = 2 ** 31
 /** The text of the `.ts` module for these kernels, each of which needs a `name`. */
 export function writeModule(
   kernels: Kernel[],
-  { memory = 64 * 1024 * 1024 }: ModuleOptions = {}
+  { memory = 64 * 1024 * 1024, constants = {}, from }: ModuleOptions = {}
 ): string {
-  if (kernels.length === 0) throw new KernelError('there are no kernels')
+  const wrong = (why: string) =>
+    new KernelError(from === undefined ? why : `${from}: ${why}`)
+  if (kernels.length === 0) throw wrong('there are no kernels')
   if (!Number.isInteger(memory) || memory <= 0 || memory > MOST)
-    throw new KernelError(
-      `memory is a number of bytes from 1 to ${MOST}, not ${memory}`
-    )
+    throw wrong(`memory is a number of bytes from 1 to ${MOST}, not ${memory}`)
   const names = new Set<string>()
   for (const { name, id } of kernels) {
     if (!name || !/^[A-Za-z_][\w$]*$/.test(name))
-      throw new KernelError(`kernel ${id} needs a name to be exported by`)
+      throw wrong(`kernel ${id} needs a name to be exported by`)
     if (RESERVED.has(name) || names.has(name))
-      throw new KernelError(
-        `two exports are called \`${name}\`: rename the kernel`
-      )
+      throw wrong(`two exports are called \`${name}\`: rename the kernel`)
     names.add(name)
   }
+  for (const name of Object.keys(constants))
+    if (RESERVED.has(name) || names.has(name))
+      throw wrong(`two exports are called \`${name}\`: rename the constant`)
+  if (kernels.every((k) => k.internal)) throw wrong('no kernel is exported')
   const compiled = compileKernels(kernels)
   const failed = compiled.results.flatMap((r, i) =>
-    r.success ? [] : [`\`${kernels[i].name}\` did not compile: ${r.error}`]
+    r.success
+      ? []
+      : from === undefined
+      ? [`\`${kernels[i].name}\` did not compile: ${r.error}`]
+      : r.problems!.map(
+          ({ message, line = kernels[i].line }) =>
+            `${from}:${line}: \`${kernels[i].name}\`: ${message}`
+        )
   )
-  if (failed.length > 0) throw new KernelError(failed.join('\n'))
+  if (failed.length > 0) throw new KernelError([...new Set(failed)].join('\n'))
 
   let arrays = false
   let wholes = false
   // Inside the functions it writes, a parameter hides what has its name, so they use only names that
   // start with a $, which no parameter may.
-  const exported = compiled.exports.map(({ exportName, params, writes }, i) => {
-    const { name, returnType } = kernels[i]
-    const typed = params.map((p) => {
-      const [param, type = 'f64'] = p.split(':').map((s) => s.trim())
-      if (param.startsWith('$'))
-        throw new KernelError(
-          `\`${name}\` has a parameter \`${param}\`: a name can't start with a $`
+  const exported = compiled.exports.flatMap(
+    ({ exportName, params, writes }, i) => {
+      const { name, returnType, comment, internal } = kernels[i]
+      if (internal) return []
+      const typed = params.map((p) => {
+        const [param, type = 'f64'] = p.split(':').map((s) => s.trim())
+        if (param.startsWith('$'))
+          throw wrong(
+            `\`${name}\` has a parameter \`${param}\`: a name can't start with a $`
+          )
+        const isArray = (ARRAY_TYPES as readonly string[]).includes(type)
+        return { param, type, isArray }
+      })
+      const signature = typed
+        .map((p) => `${p.param}: ${p.isArray ? p.type : 'number'}`)
+        .join(', ')
+      const list = typed.map((p) => p.param).join(', ')
+      // WebAssembly would drop a fraction and wrap at 32 bits, and say nothing.
+      const whole = typed
+        .filter((p) => p.type === 'i32' || p.type === 'int')
+        .map(
+          ({ param }) =>
+            `  if ((${param} | 0) !== ${param}) $notWhole('${name}', '${param}', ${param})\n`
         )
-      const isArray = (ARRAY_TYPES as readonly string[]).includes(type)
-      return { param, type, isArray }
-    })
-    const signature = typed
-      .map((p) => `${p.param}: ${p.isArray ? p.type : 'number'}`)
-      .join(', ')
-    const list = typed.map((p) => p.param).join(', ')
-    // WebAssembly would drop a fraction and wrap at 32 bits, and say nothing.
-    const whole = typed
-      .filter((p) => p.type === 'i32' || p.type === 'int')
-      .map(
-        ({ param }) =>
-          `  if ((${param} | 0) !== ${param}) $notWhole('${name}', '${param}', ${param})\n`
-      )
-      .join('')
-    if (whole) wholes = true
-    const returns = returnType === undefined ? 'void' : 'number'
-    const back = returnType === undefined ? '' : 'return '
-    if (!typed.some((p) => p.isArray))
-      return `export function ${name}(${signature}): ${returns} {
+        .join('')
+      if (whole) wholes = true
+      const returns = returnType === undefined ? 'void' : 'number'
+      const back = returnType === undefined ? '' : 'return '
+      if (!typed.some((p) => p.isArray))
+        return `${about(
+          comment
+        )}export function ${name}(${signature}): ${returns} {
 ${whole}  ${back}$kernel('${name}', '${exportName}')(${list})
 }`
-    arrays = true
-    const takes = typed.map((p) =>
-      p.isArray
-        ? `{ param: '${p.param}', Type: ${p.type}, writes: ${writes.includes(
-            p.param
-          )} }`
-        : 'null'
-    )
-    const says =
-      writes.length === 0
-        ? 'Only reads its arrays.'
-        : `Writes ${writes.map((w) => `\`${w}\``).join(', ')}.`
-    return `const $takes${i}: readonly (Take | null)[] = [
+      arrays = true
+      const takes = typed.map((p) =>
+        p.isArray
+          ? `{ param: '${p.param}', Type: ${p.type}, writes: ${writes.includes(
+              p.param
+            )} }`
+          : 'null'
+      )
+      const says =
+        writes.length === 0
+          ? 'Only reads its arrays.'
+          : `Writes ${writes.map((w) => `\`${w}\``).join(', ')}.`
+      return `const $takes${i}: readonly (Take | null)[] = [
   ${takes.join(',\n  ')},
 ]
-/** ${says} */
-export function ${name}(${signature}): ${returns} {
+${about(comment, says)}export function ${name}(${signature}): ${returns} {
 ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
 }`
-  })
+    }
+  )
   const base64 = btoa(String.fromCharCode(...compiled.bytes))
   const bytes = Math.ceil(memory / PAGE) * PAGE
-  return `${HEAD}
+  const numbers = Object.entries(constants)
+    .map(([name, value]) => {
+      const text = Object.is(value, -0) ? '-0' : String(value)
+      return `export const ${name}: number = ${text}\n`
+    })
+    .join('')
+  return `${head(from)}
 const BYTES =
   '${base64}'
 ${arrays ? memoryOf(bytes) : NO_MEMORY}
 ${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
-${exported.join('\n\n')}
+${numbers}${exported.join('\n\n')}
 `
 }
 
@@ -132,9 +155,25 @@ const RESERVED = new Set(
   ).split(' ')
 )
 
-const HEAD = `// Written by tosijs-wasm. To change it, change the kernels and write it again.
+/** What every module starts with, so that the command only writes over its own. */
+export const WRITTEN = '// Written by tosijs-wasm'
+
+const head = (from?: string) => `${WRITTEN}${
+  from === undefined
+    ? '. To change it, change the kernels and write it again.'
+    : ` from ${from
+        .split(/[/\\]/)
+        .pop()}. To change it, change that and run tosijs-wasm.`
+}
 /* eslint-disable */
 `
+
+/** The comment above a kernel: its own, and what is known about its arrays. */
+function about(comment?: string, says?: string): string {
+  if (!comment) return says ? `/** ${says} */\n` : ''
+  const lines = [...comment.split('\n'), ...(says ? ['', says] : [])]
+  return `/**\n${lines.map((l) => ` * ${l}`.trimEnd()).join('\n')}\n */\n`
+}
 
 const NO_MEMORY = `const imports: WebAssembly.Imports = {}
 const memoryFailure: unknown = undefined`

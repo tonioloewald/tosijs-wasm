@@ -2,14 +2,15 @@
  * For the tests: ways to run kernels.
  *
  * `kernelsIn` reads `wasm function name(params): type { body }`, the way tjs-lang and tosijs-3d write a
- * kernel, so that their real ones can be run here as they are. It is not how this package will take
- * kernels, and it isn't shipped.
+ * kernel, so that their real ones can be run here as they are. This package's own way is src/read.ts, and this
+ * isn't shipped.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { compileKernels, type Kernel } from './compiler'
 import { writeModule, type ModuleOptions } from './module'
+import { readKernels } from './read'
 
 const closing = (text: string, from: number, open: string, close: string) => {
   for (let i = from, depth = 1; i < text.length; i++) {
@@ -17,6 +18,12 @@ const closing = (text: string, from: number, open: string, close: string) => {
     else if (text[i] === close && --depth === 0) return i
   }
   throw new Error(`no ${close} for the ${open} before ${from}`)
+}
+
+/** A file of kernels, as the command compiles it: its module, loaded. */
+export const loadFile = (text: string, more?: ModuleOptions): Promise<any> => {
+  const { kernels, options } = readKernels(text)
+  return loadWith(kernels, { ...options, ...more })
 }
 
 /** The `wasm function`s of a text. Its comments may not hold a brace. */
@@ -47,7 +54,7 @@ export function kernelsIn(text: string): Kernel[] {
 }
 
 export const corpus = (name: string): string =>
-  readFileSync(join(import.meta.dir, 'corpus', `${name}.kernels`), 'utf8')
+  readFileSync(join(import.meta.dir, 'corpus', name), 'utf8')
 
 /** The module `writeModule` writes for these kernels, loaded. A new instance on every call. */
 export async function loadWith(

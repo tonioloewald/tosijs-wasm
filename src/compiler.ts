@@ -25,6 +25,27 @@ export interface Kernel {
   returnType?: string
   /** What is between its braces. */
   body: string
+  /** Numbers it can use by name. */
+  constants?: Record<string, Constant>
+  /** Only other kernels call it: `writeModule` doesn't export it. */
+  internal?: boolean
+  /** What it is for: `writeModule` puts it above the function. */
+  comment?: string
+  /** The line of its file that the body starts on, for messages. */
+  line?: number
+}
+
+/** A number with a name. */
+export interface Constant {
+  type: 'i32' | 'f32' | 'f64'
+  value: number
+}
+
+/** Why a kernel doesn't compile, and where. */
+export interface Problem {
+  message: string
+  /** Counted from `line` of the kernel, or from 1. Missing when it is about the kernel as a whole. */
+  line?: number
 }
 
 // ============================================================================
@@ -693,6 +714,8 @@ interface CompileContext {
   said: Map<number, WasmValueType>
   /** The text the nodes are of, for messages. */
   source: string
+  /** The numbers of its file, by name. A variable with the same name hides one. */
+  constants: Map<string, Constant>
   /** Next available local index */
   nextLocalIndex: number
   /** Local types for the locals section */
@@ -701,6 +724,8 @@ interface CompileContext {
   warnings: string[]
   /** Errors collected during compilation */
   errors: string[]
+  /** Where each of them is: the start of the innermost statement round it. */
+  places: number[]
   /** How many blocks are open here: a branch says how many of them it leaves. */
   nesting: number
   /** For each loop round this, how many were open just inside the block that ends it, or its turn. */
@@ -750,7 +775,7 @@ function createContext(
   params: TypedParam[],
   returns: ReturnType | undefined,
   moduleFunctions: Map<string, ModuleFunctionSig>,
-  body: Pick<CompileContext, 'fractional' | 'said' | 'source'>
+  body: Pick<CompileContext, 'fractional' | 'said' | 'source' | 'constants'>
 ): CompileContext {
   const ctx: CompileContext = {
     ...body,
@@ -760,6 +785,7 @@ function createContext(
     localTypes: [],
     warnings: [],
     errors: [],
+    places: [],
     nesting: 0,
     loops: [],
     needsMathImports: new Set(),
@@ -821,6 +847,11 @@ function getLocal(ctx: CompileContext, name: string): Local | undefined {
   return ctx.locals.get(name)
 }
 
+/** The number of the file that `name` is, if no variable hides it. */
+function getConstant(ctx: CompileContext, name: string): Constant | undefined {
+  return getLocal(ctx, name) ? undefined : ctx.constants.get(name)
+}
+
 // ============================================================================
 // AST Compilation
 // ============================================================================
@@ -830,6 +861,12 @@ function compileStatement(
   node: acorn.Statement,
   ctx: CompileContext
 ): number[] {
+  const code = statementCode(node, ctx)
+  while (ctx.places.length < ctx.errors.length) ctx.places.push(node.start)
+  return code
+}
+
+function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
   switch (node.type) {
     case 'ExpressionStatement': {
       // Expression statement - compile and drop result
@@ -1223,6 +1260,11 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
         Number.isInteger(node.value) && Math.abs(node.value as number) < 2 ** 31
       )
     case 'Identifier': {
+      const constant = getConstant(ctx, node.name)
+      if (constant)
+        return (
+          Number.isInteger(constant.value) && Math.abs(constant.value) < 2 ** 31
+        )
       const declared = getLocal(ctx, node.name)?.declared
       return declared !== undefined && !ctx.fractional.has(declared)
     }
@@ -1336,8 +1378,8 @@ function inferExprType(
     }
 
     case 'Identifier': {
-      const local = getLocal(ctx, (node as acorn.Identifier).name)
-      return local?.type ?? 'f64'
+      const { name } = node as acorn.Identifier
+      return (getLocal(ctx, name) ?? getConstant(ctx, name))?.type ?? 'f64'
     }
 
     case 'BinaryExpression': {
@@ -1428,6 +1470,19 @@ function inferExprType(
   }
 }
 
+const constantCode = ({ type, value }: Constant): number[] =>
+  type === 'i32'
+    ? [Op.i32_const, ...encodeSLEB128(value)]
+    : type === 'f32'
+    ? [Op.f32_const, ...encodeF32(value)]
+    : [Op.f64_const, ...encodeF64(value)]
+
+/** Why `name` can't be assigned to. */
+const notAVariable = (ctx: CompileContext, name: string) =>
+  getConstant(ctx, name)
+    ? `\`${name}\` is a constant, so it can't be changed`
+    : `Unknown variable: ${name}`
+
 /** Compile an expression, return WASM instructions */
 function compileExpression(
   node: acorn.Expression,
@@ -1465,6 +1520,8 @@ function compileExpression(
       if (local) {
         return [Op.local_get, ...encodeULEB128(local.index)]
       }
+      const constant = getConstant(ctx, name)
+      if (constant) return constantCode(constant)
       ctx.errors.push(`Unknown identifier: ${name}`)
       return [Op.f64_const, ...encodeF64(0)]
     }
@@ -1735,7 +1792,7 @@ function compileAssignment(
   }
   const local = getLocal(ctx, name)
   if (!local) {
-    ctx.errors.push(`Unknown variable: ${name}`)
+    ctx.errors.push(notAVariable(ctx, name))
     return []
   }
 
@@ -1802,7 +1859,7 @@ function compileUpdate(
   }
   const local = getLocal(ctx, name)
   if (!local) {
-    ctx.errors.push(`Unknown variable: ${name}`)
+    ctx.errors.push(notAVariable(ctx, name))
     return []
   }
 
@@ -2103,6 +2160,9 @@ for (const [lanes, one, mask] of [
   add('any_true', [mask], 'i32', SimdOp.v128_any_true)
 }
 
+/** Their names. src/kernel.ts declares each for the editor and `tsc`. */
+export const OPERATIONS = Object.keys(SIMD)
+
 /** Compiles an operation on vectors, checking what it is given: WebAssembly wouldn't. */
 function compileSIMDCall(
   name: string,
@@ -2139,14 +2199,19 @@ function compileSIMDCall(
       case 'number':
         return compileAs(arg, one, ctx, `a lane of ${lanes}`)
       case 'lane': {
-        const at = arg.type === 'Literal' ? arg.value : undefined
+        const at =
+          arg.type === 'Literal'
+            ? arg.value
+            : arg.type === 'Identifier'
+            ? getConstant(ctx, arg.name)?.value
+            : undefined
         if (
           !Number.isInteger(at) ||
           (at as number) < 0 ||
           (at as number) > last
         )
           ctx.errors.push(
-            `${name}: the lane is a number written out, from 0 to ${last}`
+            `${name}: the lane is a number written out, or a constant, from 0 to ${last}`
           )
         else lane = [at as number]
         return []
@@ -2238,7 +2303,7 @@ function compileMathCall(
 // ============================================================================
 
 /** Parse type annotation from capture string like "arr: Float32Array" */
-const NUMBER_TYPES: Record<string, WasmValueType> = {
+export const NUMBER_TYPES: Record<string, WasmValueType> = {
   i32: 'i32',
   f32: 'f32',
   f64: 'f64',
@@ -2487,6 +2552,8 @@ interface OneResult {
   warnings: string[]
   /** Error message (when success === false) */
   error?: string
+  /** The same, one by one. */
+  problems?: Problem[]
 }
 
 /**
@@ -2569,6 +2636,8 @@ function compileToFunction(
   moduleFunctions: Map<string, ModuleFunctionSig> = new Map()
 ): OneResult {
   const kernel = { ...given, returnType: returnTypeOf(given) }
+  const lineAt = (text: string, at: number) =>
+    (given.line ?? 1) + text.slice(0, at).split('\n').length - 1
   try {
     const refused =
       kernel.params.map(whyNotAType).find(Boolean) ??
@@ -2580,7 +2649,15 @@ function compileToFunction(
     const params = kernel.params.map(parseTypeAnnotation)
 
     const { body: plain, said, wrong } = withoutTypes(kernel.body)
-    if (wrong) return { success: false, warnings: [], error: wrong }
+    if (wrong)
+      return {
+        success: false,
+        warnings: [],
+        error: wrong.message,
+        problems: [
+          { message: wrong.message, line: lineAt(kernel.body, wrong.at) },
+        ],
+      }
 
     // Parse the body as JavaScript
     let ast: acorn.Program
@@ -2594,6 +2671,13 @@ function compileToFunction(
         success: false,
         warnings: [],
         error: `Parse error: ${e.message}`,
+        // acorn's own place is in the text made here
+        problems: [
+          {
+            message: `Parse error: ${e.message.replace(/ \(\d+:\d+\)$/, '')}`,
+            line: lineAt(source, e.pos),
+          },
+        ],
       }
     }
 
@@ -2620,6 +2704,7 @@ function compileToFunction(
       fractional,
       said: new Map([...said].map(([at, type]) => [at + head.length, type])),
       source,
+      constants: new Map(Object.entries(kernel.constants ?? {})),
     }
     let ctx: CompileContext
     let code: number[]
@@ -2648,6 +2733,12 @@ function compileToFunction(
         success: false,
         warnings: ctx.warnings,
         error: [...new Set(ctx.errors)].join('; '),
+        problems: ctx.errors.map((message, i) => {
+          const at = ctx.places[i]
+          return at === undefined
+            ? { message }
+            : { message, line: lineAt(source, at) }
+        }),
       }
     }
 
@@ -2681,7 +2772,7 @@ function compileToFunction(
 function withoutTypes(body: string): {
   body: string
   said: Map<number, WasmValueType>
-  wrong?: string
+  wrong?: { message: string; at: number }
 } {
   const said = new Map<number, WasmValueType>()
   let tokens: acorn.Token[]
@@ -2703,9 +2794,12 @@ function withoutTypes(body: string): {
       return {
         body,
         said,
-        wrong: `\`${text(i)}\` is a \`${text(
-          i + 2
-        )}\`, and a variable is an i32, f32 or f64 (or number)`,
+        wrong: {
+          message: `\`${text(i)}\` is a \`${text(
+            i + 2
+          )}\`, and a variable is an i32, f32 or f64 (or number)`,
+          at: tokens[i].start,
+        },
       }
     said.set(tokens[i].start, type)
     const [from, to] = [tokens[i + 1].start, tokens[i + 2].end]
@@ -2793,6 +2887,8 @@ export interface ModuleResult {
     id: string
     success: boolean
     error?: string
+    /** What `error` says, one by one, with the lines. */
+    problems?: Problem[]
     /** Index into `exports` (only when success === true) */
     exportIndex?: number
   }[]
@@ -2856,7 +2952,12 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
       // Emit a stub so the function index stays valid (callers' encoded
       // `call <i>` instructions still target a real wasm function — it
       // just returns a default value or does nothing).
-      results.push({ id: kernel.id, success: false, error: r.error })
+      results.push({
+        id: kernel.id,
+        success: false,
+        error: r.error,
+        problems: r.problems ?? [{ message: r.error ?? 'unknown error' }],
+      })
       compiledFns.push(stubFunction(preSignatures[i]))
       exports.push({
         id: kernel.id,

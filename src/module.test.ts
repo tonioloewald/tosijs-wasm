@@ -219,7 +219,7 @@ wasm function c(x: f64): f64 { return Math.sin(x) }`)
 }`
       writeFileSync(
         join(dir, 'arrays.ts'),
-        writeModule(kernelsIn(corpus('linalg') + VOID))
+        writeModule(kernelsIn(corpus('linalg.kernels') + VOID))
       )
       writeFileSync(
         join(dir, 'numbers.ts'),
