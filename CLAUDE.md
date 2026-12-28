@@ -101,6 +101,9 @@ release tag, or by hand: `gh workflow run pages.yml`.
   `src/examples.test.ts` runs the two against each other.
 - `bun start` needs a local certificate once: `bunx tosijs-dev-certs`. It writes `tls/`, a private key
   that is never committed.
+- `bunx tosijs-tunnel`, in the background beside `bun start`, puts the dev server at
+  https://wasm.edit.dev.tosijs.net so that the owner can answer a checklist from a phone. It is locked;
+  `bunx tosijs-tunnel --link` prints a link that opens it for five minutes.
 - Look at an example at a phone's width too. Its frame is 320 pixels high and cuts off the rest.
 - Hand a feature or a fix a person has to judge to the owner as a test checklist
   (`bunx tosijs-checklist post`), and wait for it as for CI.

@@ -13,6 +13,9 @@ export default defineSiteConfig({
     'WebAssembly kernels beside your TypeScript, with SIMD and no toolchain.',
   baseUrl: 'https://wasm.tosijs.net',
   host: 'github-pages',
+  // The running dev server from a phone, to answer test checklists: `bunx tosijs-tunnel`. Locked: an edit
+  // link opens it. The box's address comes from PREVIEW_HOST, never from this public repository.
+  preview: { tunnel: { url: 'https://wasm.edit.dev.tosijs.net' } },
   port: 8796,
   outputDir: 'site',
   docsJson: '.site/docs.json',
