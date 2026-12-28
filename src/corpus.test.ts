@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { compileKernels } from './compiler'
-import { corpus, kernelsIn, load } from './kernels.probe'
+import { corpus, kernelsIn, load, loadWith } from './kernels.probe'
 
 let seed = 1
 const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
@@ -119,7 +119,7 @@ function body(steps: number): Point[][] {
  * Packs a body as `nearest` reads it: for each cell of a grid its triangles in fours, 28 numbers each,
  * four of a kind side by side. Its comments give the order; this is it, written out.
  */
-function pack(triangles: Point[][], cells: number, m: any) {
+function pack(triangles: Point[][], cells: number, room: any) {
   const all = triangles.flat()
   const low = [0, 1, 2].map((k) => Math.min(...all.map((p) => p[k])))
   const high = [0, 1, 2].map((k) => Math.max(...all.map((p) => p[k])))
@@ -140,7 +140,7 @@ function pack(triangles: Point[][], cells: number, m: any) {
         for (let x = lo[0]; x <= hi[0]; x++)
           inCell[(z * size[1] + y) * size[0] + x].push(id)
   })
-  const start = m.buffer(Int32Array, inCell.length + 1)
+  const start = room.buffer(Int32Array, inCell.length + 1)
   const fours = inCell.flatMap((ids, c) => {
     const groups = Array.from({ length: Math.ceil(ids.length / 4) }, (_, g) =>
       ids.slice(g * 4, g * 4 + 4)
@@ -148,7 +148,7 @@ function pack(triangles: Point[][], cells: number, m: any) {
     start[c + 1] = start[c] + groups.length
     return groups
   })
-  const G = m.buffer(Float32Array, fours.length * 112)
+  const G = room.buffer(Float32Array, fours.length * 112)
   fours.forEach((ids, g) => {
     for (let lane = 0; lane < 4; lane++) {
       const id = ids[lane] ?? ids[0]
@@ -172,9 +172,9 @@ function pack(triangles: Point[][], cells: number, m: any) {
       row.forEach((x, slot) => (G[g * 112 + slot * 4 + lane] = x))
     }
   })
-  const box = m.buffer(Float32Array, 4)
+  const box = room.buffer(Float32Array, 4)
   box.set([...low, cell])
-  const dims = m.buffer(Int32Array, 4)
+  const dims = room.buffer(Int32Array, 4)
   dims.set([...size, Math.max(...size)])
   return { start, G, box, dims }
 }
@@ -183,7 +183,8 @@ describe('nearest', () => {
   it('agrees with JavaScript to 0.02 mm, near a body, on it and far from it', async () => {
     const m = await load(corpus('nearest'))
     const triangles = body(24)
-    const { start, G, box, dims } = pack(triangles, 8, m)
+    const room = m.space()
+    const { start, G, box, dims } = pack(triangles, 8, room)
     const points: Point[] = [
       ...Array.from(
         { length: 300 },
@@ -215,5 +216,32 @@ describe('nearest', () => {
       ]
     })
     expect(Math.max(...metres.flat().map(Math.abs))).toBeLessThan(0.00002)
+
+    // and its memory comes back when the body goes
+    room.free()
+    const { nearest } = m
+    expect(() => nearest(out, start, G, box, dims, out, which, 1)).toThrow(
+      /after the space it was in was freed/
+    )
+    m.buffer(Float32Array, 16 * 1024 * 1024) // all 64 MB
+  })
+
+  it('many bodies, one after another, in room for one', async () => {
+    const triangles = body(24)
+    const m = await loadWith(kernelsIn(corpus('nearest')), {
+      memory: 1024 * 1024,
+    })
+    const far = new Float32Array([4, -3, 2])
+    const want = Math.sqrt(
+      Math.min(...triangles.map((t) => toTriangle([4, -3, 2], t)))
+    )
+    for (let i = 0; i < 20; i++) {
+      const room = m.space()
+      const { start, G, box, dims } = pack(triangles, 8, room)
+      const [out, which] = [new Float32Array(1), new Float32Array(1)]
+      m.nearest(far, start, G, box, dims, out, which, 1)
+      expect(Math.abs(Math.sqrt(out[0]) - want)).toBeLessThan(0.00002)
+      room.free()
+    }
   })
 })

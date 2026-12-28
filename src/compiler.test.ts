@@ -944,7 +944,7 @@ describe('WASM Compiler', () => {
           params: [],
         })
         expect(result.success).toBe(true)
-        expect(result.needsMemory).toBe(true)
+        expect(result.needsMemory).toBe(false)
       })
 
       it('should compile f32x4 load/store/add', () => {

@@ -18,7 +18,8 @@ Anything else doesn't compile, and the message names it. **Not there yet, and yo
 so there is no `Math.sin`. A kernel returns only with `return`: a last line that is a bare `a + b` is
 refused.
 
-A kernel can't allocate. The arrays it works on, the one for its results included, are given to it.
+A kernel can't allocate. The arrays it works on, the one for its results included, are given to it. It
+can read and write their elements, and pass one on to another kernel that takes the same kind.
 
 ## Parameters
 
@@ -60,7 +61,7 @@ An `f32x4` is four single-precision numbers handled together.
 | Operation | |
 | --- | --- |
 | `f32x4_splat(x)` | four copies of `x` |
-| `f32x4_load(xs, offset)`, `f32x4_store(xs, offset, v)` | four elements. **The offset is in bytes:** element `i` is at `i * 4` |
+| `f32x4_load(xs, offset)`, `f32x4_store(xs, offset, v)` | four elements of a `Float32Array`. **The offset is in bytes:** element `i` is at `i * 4` |
 | `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a constant number |
 | `f32x4_add`, `sub`, `mul`, `div`, `min`, `max`, `neg`, `sqrt` | |
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
@@ -70,18 +71,49 @@ A loop that steps by four needs a length that is a multiple of four. Pad the arr
 
 ## The module
 
-`writeModule` gives a TypeScript file that imports nothing. It exports:
+`writeModule(kernels, { memory })` gives a TypeScript file that imports nothing. It exports:
 
-- **each kernel**, as an ordinary function
-- **`buffer(Type, length)`**: a typed array in the kernels' own memory, which a call doesn't copy
+- **each kernel**, as an ordinary function. Its comment says which arrays it writes
+- **`space()`**: room for arrays that belong together, which can be given back
+- **`buffer(Type, length)`**: an array in the kernels' memory for good
 - **`ready`**: a promise. Kernels can usually be called at once, but a browser may refuse to load a
   large module without waiting, so a page should await this first. It rejects where kernels can never
-  run: no WebAssembly, or a page whose security policy allows neither `'wasm-unsafe-eval'` nor
-  `'unsafe-eval'`. A call then throws, saying why.
+  run: no WebAssembly, less memory than the module asks for, or a page whose security policy allows
+  neither `'wasm-unsafe-eval'` nor `'unsafe-eval'`. A call then throws, saying why.
 
-**What a call does with an array.** One made by `buffer`, of the declared kind, is used where it is. Any
-other typed array, or a plain array, is copied in before the call and copied back after it, even if the
-kernel only reads it. For a short kernel the copying can cost more than it saves.
+`space` and `buffer` are there when a kernel takes an array.
 
-**Limits, all due to change** ([#5964](https://virta.tosijs.net/?5964)). A module has 64 MB. A buffer
-can't be given back. When there is no room left, `buffer` and calls that copy throw a `RangeError`.
+## Memory
+
+A kernel works in its module's own memory, so an array has to be in there. **You can pass any typed
+array, or a plain one.** It is copied in for the call. It is copied back only if the kernel may write it,
+which the compiler finds out by itself, so there is nothing to declare.
+
+**If you call often with the same data, put it in a `space`.** It stays there, and calls don't copy it:
+
+```ts
+const body = space()
+
+const cells = body.buffer(Float32Array, 1024) // made in there: fill it, and pass it
+const table = body.keep(new Float32Array(4096)) // one of yours, copied in once
+
+table[0] = 1
+body.changed(table) // you changed it, so say so
+
+body.free() // the room is used again
+```
+
+- **A kept array that you change and don't `changed` is still the old one to a kernel.** What a kernel
+  writes to it needs no telling.
+- After `free`, the arrays made by `buffer` are refused. The room will hold something else, so don't read
+  them either. Kept arrays are ordinary ones again.
+- A space that is never freed keeps its room.
+
+**Refused, because the answer could be wrong:**
+
+- A part of a buffer (`cells.subarray(4)`). Pass the buffer, and where to start as a number.
+- Two different arrays that share memory, when the kernel writes to one. The same array twice is fine.
+
+**`memory` is the module's room in bytes**, 64 MB unless you say, and 2 GB at most. It never grows. When
+an array doesn't fit, the call or `buffer` throws a `RangeError` that says how large the largest free
+piece is.

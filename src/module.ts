@@ -1,12 +1,14 @@
 /**
- * Writes the TypeScript module that loads compiled kernels: one export for each, plus `buffer`,
- * `ready` and nothing else. It imports nothing, so a library can commit it and emit it with `tsc`.
+ * Writes the TypeScript module that loads compiled kernels: one export for each, plus `ready` and, when
+ * a kernel takes an array, `space` and `buffer`. It imports nothing, so a library can commit it and
+ * emit it with `tsc`.
  *
- * What it does with memory is what tjs-lang's loader did, and it is due to be replaced (board
- * #5964, "Memory first"):
- * - one memory of 64 MB for the module, never grown and never given back
- * - an array made by `buffer` is passed as it is; any other is copied in and copied out on every
- *   call, even when the kernel only reads it
+ * What it does with memory (board #5964, "Memory first"):
+ * - one memory for the module, as large as `writeModule` was told, never grown: growing would empty
+ *   every array already made in it
+ * - what is put in a `space` stays there between calls, and its room is used again after `free`
+ * - any other array is copied in for the call, and copied back only if the kernel may write it, which
+ *   the compiler knows
  */
 
 import { compileKernels, ARRAY_TYPES, type Kernel } from './compiler'
@@ -16,12 +18,30 @@ export class KernelError extends Error {
   name = 'KernelError'
 }
 
+export interface ModuleOptions {
+  /**
+   * The room for arrays, in bytes, rounded up to a multiple of 64 KB. 64 MB if it isn't said, and
+   * 2 GB at most. It is asked for when the module loads.
+   */
+  memory?: number
+}
+
+const PAGE = 65536
+const MOST = 2 ** 31
+
 /** The text of the `.ts` module for these kernels, each of which needs a `name`. */
-export function writeModule(kernels: Kernel[]): string {
+export function writeModule(
+  kernels: Kernel[],
+  { memory = 64 * 1024 * 1024 }: ModuleOptions = {}
+): string {
   if (kernels.length === 0) throw new KernelError('there are no kernels')
+  if (!Number.isInteger(memory) || memory <= 0 || memory > MOST)
+    throw new KernelError(
+      `memory is a number of bytes from 1 to ${MOST}, not ${memory}`
+    )
   const names = new Set<string>()
   for (const { name, id } of kernels) {
-    if (!name || !/^[A-Za-z_$][\w$]*$/.test(name))
+    if (!name || !/^[A-Za-z_][\w$]*$/.test(name))
       throw new KernelError(`kernel ${id} needs a name to be exported by`)
     if (RESERVED.has(name) || names.has(name))
       throw new KernelError(
@@ -35,51 +55,70 @@ export function writeModule(kernels: Kernel[]): string {
   )
   if (failed.length > 0) throw new KernelError(failed.join('\n'))
 
-  const exported = compiled.exports.map(({ exportName, params }, i) => {
+  let arrays = false
+  // Inside the functions it writes, a parameter hides what has its name, so they use only names that
+  // start with a $, which no parameter may.
+  const exported = compiled.exports.map(({ exportName, params, writes }, i) => {
     const { name, returnType } = kernels[i]
     const typed = params.map((p) => {
       const [param, type = 'f64'] = p.split(':').map((s) => s.trim())
+      if (param.startsWith('$'))
+        throw new KernelError(
+          `\`${name}\` has a parameter \`${param}\`: a name can't start with a $`
+        )
       const isArray = (ARRAY_TYPES as readonly string[]).includes(type)
       return { param, type, isArray }
     })
     const signature = typed
       .map((p) => `${p.param}: ${p.isArray ? p.type : 'number'}`)
       .join(', ')
-    const args = typed.map((p) =>
-      p.isArray ? `place(call, '${p.param}', ${p.type}, ${p.param})` : p.param
-    )
+    const list = typed.map((p) => p.param).join(', ')
     const returns = returnType === undefined ? 'void' : 'number'
-    const arrays = typed.some((p) => p.isArray)
-    const run = `kernel('${name}', '${exportName}')(${args.join(', ')})`
-    return arrays
-      ? `export function ${name}(${signature}): ${returns} {
-  const call: Call = { name: '${name}', top, back: [] }
-  const result = ${run}
-  for (const back of call.back) back()
-  return result${returns === 'void' ? ' as unknown as void' : ''}
+    const back = returnType === undefined ? '' : 'return '
+    if (!typed.some((p) => p.isArray))
+      return `export function ${name}(${signature}): ${returns} {
+  ${back}$kernel('${name}', '${exportName}')(${list})
 }`
-      : `export function ${name}(${signature}): ${returns} {
-  return ${run}${returns === 'void' ? ' as unknown as void' : ''}
+    arrays = true
+    const takes = typed.map((p) =>
+      p.isArray
+        ? `{ param: '${p.param}', Type: ${p.type}, writes: ${writes.includes(
+            p.param
+          )} }`
+        : 'null'
+    )
+    const says =
+      writes.length === 0
+        ? 'Only reads its arrays.'
+        : `Writes ${writes.map((w) => `\`${w}\``).join(', ')}.`
+    return `const $takes${i}: readonly (Take | null)[] = [
+  ${takes.join(',\n  ')},
+]
+/** ${says} */
+export function ${name}(${signature}): ${returns} {
+  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
 }`
   })
-  const needsMemory =
-    compiled.needsMemory || exported.some((e) => e.includes('place('))
   const base64 = btoa(String.fromCharCode(...compiled.bytes))
+  const bytes = Math.ceil(memory / PAGE) * PAGE
   return `${HEAD}
 const BYTES =
   '${base64}'
-${needsMemory ? MEMORY : NO_MEMORY}
+${arrays ? memoryOf(bytes) : NO_MEMORY}
 ${START}
-${needsMemory ? ARRAYS : ''}
+${arrays ? ARRAYS : ''}
 ${exported.join('\n\n')}
 `
 }
 
-/** Names the module itself declares. */
+/** Names the module itself declares, or uses. */
 const RESERVED = new Set(
   (
-    'BYTES MEMORY_BYTES memory imports compute failure top ready bytes start kernel buffer place ' +
-    'Call TypedArray ArrayType WebAssembly atob'
+    'BYTES MEMORY_BYTES memory memoryFailure imports compute failure ready start taken claim release ' +
+    'places placeIn copyBack overlap KINDS always space buffer Space TypedArray ArrayType Take Placed Place ' +
+    'Block WebAssembly atob WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
+    'ArrayBuffer Array undefined ' +
+    ARRAY_TYPES.join(' ')
   ).split(' ')
 )
 
@@ -87,20 +126,22 @@ const HEAD = `// Written by tosijs-wasm. To change it, change the kernels and wr
 /* eslint-disable */
 `
 
-const NO_MEMORY = `const imports: WebAssembly.Imports = {}`
+const NO_MEMORY = `const imports: WebAssembly.Imports = {}
+const memoryFailure: unknown = undefined`
 
-const MEMORY = `const MEMORY_BYTES = 64 * 1024 * 1024
-/** None where there is no WebAssembly: \`buffer\` then makes ordinary arrays. */
+const memoryOf = (bytes: number) => `const MEMORY_BYTES = ${bytes}
+let memoryFailure: unknown
+/** None where there is no WebAssembly, or not this much room: a space then makes ordinary arrays. */
 const memory: WebAssembly.Memory | undefined = (() => {
+  const pages = MEMORY_BYTES / 65536
   try {
-    return new WebAssembly.Memory({ initial: MEMORY_BYTES / 65536 })
-  } catch {
+    return new WebAssembly.Memory({ initial: pages, maximum: pages })
+  } catch (e) {
+    memoryFailure = e
     return undefined
   }
 })()
-const imports: WebAssembly.Imports = memory ? { env: { memory } } : {}
-/** Where the next buffer goes. Nothing gives one back yet. */
-let top = 0`
+const imports: WebAssembly.Imports = memory ? { env: { memory } } : {}`
 
 // The first try is synchronous, so a kernel can be called as soon as it is imported. A browser's
 // main thread refuses that for a large module, and an engine with no compiler to spare can throw
@@ -116,6 +157,10 @@ export const ready: Promise<void> = start()
 ready.catch((e) => (failure = e))
 
 function start(): Promise<void> {
+  if (memoryFailure !== undefined) {
+    failure = memoryFailure
+    return Promise.reject(memoryFailure)
+  }
   const use = (instance: WebAssembly.Instance) => {
     compute = instance.exports as unknown as typeof compute
   }
@@ -135,7 +180,7 @@ function start(): Promise<void> {
   }
 }
 
-function kernel(name: string, exported: string) {
+function $kernel(name: string, exported: string) {
   if (compute) return compute[exported]!
   if (failure !== undefined)
     throw new Error(\`'\${name}' can't run here: \${failure}\`)
@@ -157,66 +202,276 @@ interface ArrayType<T> {
   new (buffer: ArrayBuffer, offset: number, length: number): T
   new (from: ArrayLike<number>): T
 }
-interface Call {
-  name: string
-  /** where the next array copied in for this call goes */
-  top: number
-  /** copies each array out again */
-  back: (() => void)[]
+/** A part of the memory that is in use. */
+interface Block {
+  at: number
+  size: number
+}
+/** How a kernel takes an array. */
+interface Take {
+  param: string
+  Type: ArrayType<TypedArray>
+  writes: boolean
+}
+/** Where an array that stays between calls is. */
+interface Place {
+  at: number
+  Type: unknown
+  /** The kernels' copy of an array of yours, or nothing for one that is itself in there. */
+  copy?: TypedArray
+  freed?: boolean
+}
+/** An array of the call that is being made. */
+interface Placed {
+  how: Take
+  given: TypedArray
+  at: number
+  /** the copy made for this call, and its room */
+  copy?: TypedArray
+  block?: Block
 }
 
-/** A typed array in the kernels' own memory, which a call passes without copying it. */
+/** Arrays that stay in the kernels' memory until the space is freed. */
+export interface Space {
+  /** A new array of zeros in the kernels' memory, which a call uses where it is. */
+  buffer<T extends TypedArray>(Type: ArrayType<T>, length: number): T
+  /**
+   * Copies an array of yours in, once, and gives it back. Calls with that same array then use the copy.
+   * When you change the array, say so with \`changed\`; what a kernel writes to it needs no telling.
+   */
+  keep<T extends TypedArray>(array: T): T
+  /** Copies an array that is kept in again. */
+  changed(array: TypedArray): void
+  /**
+   * Gives the room back. Arrays made by \`buffer\` can't be used after this, and a kernel refuses them.
+   * An array that was kept is an ordinary one again.
+   */
+  free(): void
+}
+
+/** What is in use, in order of address. */
+const taken: Block[] = []
+/** Every array that stays, whichever space it is in. */
+const places = new WeakMap<object, Place>()
+const KINDS = [
+  Float32Array,
+  Float64Array,
+  Int8Array,
+  Uint8Array,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+] as unknown as readonly (ArrayType<TypedArray> & Function)[]
+
+/** The first free room of this size. */
+function claim(bytes: number, what: string): Block {
+  const size = Math.max(16, Math.ceil(bytes / 16) * 16)
+  let at = 0
+  let i = 0
+  let largest = 0
+  for (; i < taken.length; i++) {
+    const next = taken[i]!
+    if (next.at - at >= size) break
+    largest = Math.max(largest, next.at - at)
+    at = next.at + next.size
+  }
+  if (i === taken.length && !(at + size <= MEMORY_BYTES))
+    throw new RangeError(
+      \`no room for \${what}: \${bytes} bytes, and the largest free piece is \${Math.max(
+        largest,
+        MEMORY_BYTES - at
+      )} of \${MEMORY_BYTES}\`
+    )
+  const block = { at, size }
+  taken.splice(i, 0, block)
+  return block
+}
+
+function release(block: Block): void {
+  taken.splice(taken.indexOf(block), 1)
+}
+
+/** Room for arrays that belong together, such as those of one body. Free it when that goes. */
+export function space(): Space {
+  const blocks: Block[] = []
+  const buffers: Place[] = []
+  const kept: TypedArray[] = []
+  let freed = false
+  const live = () => {
+    if (freed) throw new Error('this space was freed')
+  }
+  return {
+    buffer(Type, length) {
+      live()
+      if (!Number.isInteger(length) || length < 0)
+        throw new RangeError(\`a buffer can't have a length of \${length}\`)
+      const size = length * Type.BYTES_PER_ELEMENT
+      if (!memory) return new Type(new ArrayBuffer(size), 0, length)
+      const block = claim(size, 'a buffer')
+      blocks.push(block)
+      const made = new Type(memory.buffer, block.at, length)
+      made.fill(0) // the room may have been used before
+      const place: Place = { at: block.at, Type }
+      buffers.push(place)
+      places.set(made, place)
+      return made
+    },
+    keep(array) {
+      live()
+      const Type = KINDS.find((Kind) => (array as unknown) instanceof Kind)
+      if (!Type)
+        throw new TypeError(\`only an array a kernel can take can be kept\`)
+      if (!memory) return array
+      if (places.has(array) || array.buffer === memory.buffer)
+        throw new Error(
+          "this array is in the kernels' memory already, so it can't be kept"
+        )
+      const block = claim(array.byteLength, 'an array to keep')
+      blocks.push(block)
+      const copy = new Type(memory.buffer, block.at, array.length)
+      copy.set(array)
+      places.set(array, { at: block.at, Type, copy })
+      kept.push(array)
+      return array
+    },
+    changed(array) {
+      live()
+      if (!memory) return
+      if (!kept.includes(array))
+        throw new Error("this space doesn't keep that array")
+      places.get(array)!.copy!.set(array)
+    },
+    free() {
+      if (freed) return
+      freed = true
+      for (const block of blocks) release(block)
+      for (const place of buffers) place.freed = true
+      for (const array of kept) places.delete(array)
+    },
+  }
+}
+
+const always = space()
+/** An array in the kernels' memory for good. In a \`space\`, its room can be given back. */
 export function buffer<T extends TypedArray>(
   Type: ArrayType<T>,
   length: number
 ): T {
-  const size = length * Type.BYTES_PER_ELEMENT
-  if (!memory) return new Type(new ArrayBuffer(size), 0, length)
-  const at = (top + 15) & ~15
-  if (at + size > MEMORY_BYTES)
-    throw new RangeError(
-      \`no room for \${size} bytes: \${MEMORY_BYTES - at} of \${MEMORY_BYTES} are left\`
-    )
-  const made = new Type(memory.buffer, at, length)
-  top = at + size
-  return made
+  return always.buffer(Type, length)
+}
+
+/** Do two arrays share any memory outside the kernels'? */
+function overlap(a: TypedArray, b: TypedArray): boolean {
+  if (a === b) return true
+  return (
+    ArrayBuffer.isView(a) &&
+    ArrayBuffer.isView(b) &&
+    a.buffer === b.buffer &&
+    a.byteOffset < b.byteOffset + b.byteLength &&
+    b.byteOffset < a.byteOffset + a.byteLength
+  )
 }
 
 /**
- * The address of an array for a call. An array of the right kind in the kernels' memory is there
- * already. Any other list of numbers is copied in as the declared kind and copied back after.
- * Anything else is refused: passed through, it was address 0, and the kernel wrote over whatever
- * lived there.
+ * Adds an array to the call: where it is, if it stays in the kernels' memory, or in a copy made for
+ * the call.
  */
-function place<T extends TypedArray>(
-  call: Call,
-  param: string,
-  Type: ArrayType<T>,
-  given: T
+function placeIn(
+  call: Placed[],
+  name: string,
+  how: Take,
+  given: TypedArray
 ): number {
-  if (!memory) return 0
-  if (given instanceof Type && given.buffer === memory.buffer)
-    return given.byteOffset
-  if (!Array.isArray(given) && !ArrayBuffer.isView(given))
+  const { param, Type, writes } = how
+  if (
+    !Array.isArray(given) &&
+    !(ArrayBuffer.isView(given) && 'length' in given)
+  )
     throw new TypeError(
-      \`'\${call.name}' expects a \${Type.name} for '\${param}', got \${
+      \`'\${name}' expects a \${Type.name} for '\${param}', got \${
         given === null ? 'null' : typeof given
       }\`
     )
-  const at = (call.top + 15) & ~15
-  const size = given.length * Type.BYTES_PER_ELEMENT
-  if (at + size > MEMORY_BYTES)
-    throw new RangeError(
-      \`'\${call.name}' has no room to copy '\${param}' in: \${size} bytes, and \${
-        MEMORY_BYTES - at
-      } of \${MEMORY_BYTES} are left\`
+  const place = places.get(given)
+  if (place?.freed)
+    throw new Error(
+      \`'\${name}' was given '\${param}' after the space it was in was freed\`
     )
-  const inside = new Type(memory.buffer, at, given.length)
-  inside.set(given)
-  call.top = at + size
-  call.back.push(() => {
-    for (let i = 0; i < given.length; i++) given[i] = inside[i]!
-  })
-  return at
+  // A view somebody made of our memory: it can't be told from one whose room was given back, and is
+  // somebody else's now.
+  if (!place && given.buffer === memory!.buffer)
+    throw new TypeError(
+      \`'\${name}' was given a part of a buffer for '\${param}': pass the buffer itself, and where to start as a number\`
+    )
+  // It has one address already if it stays, or if this call has it under another name.
+  const found =
+    place?.Type === Type
+      ? place
+      : call.find((o) => o.given === given && o.how.Type === Type)
+  // Two copies of the same memory wouldn't see what is written to the other.
+  const apart = call.find(
+    (o) =>
+      (writes || o.how.writes) && o.at !== found?.at && overlap(given, o.given)
+  )
+  if (apart)
+    throw new TypeError(
+      \`'\${name}' was given '\${apart.how.param}' and '\${param}' that share memory, and writes to it: pass one array for both, and where to start as numbers\`
+    )
+  if (found) {
+    const placed: Placed = { how, given, at: found.at }
+    if (found.copy) placed.copy = found.copy
+    call.push(placed)
+    return found.at
+  }
+  const block = claim(
+    given.length * Type.BYTES_PER_ELEMENT,
+    \`the copy of '\${param}' that '\${name}' needs\`
+  )
+  const copy = new Type(memory!.buffer, block.at, given.length)
+  call.push({ how, given, at: block.at, copy, block }) // first, so that its room is given back
+  copy.set(given)
+  return block.at
+}
+
+/** Copies what a kernel wrote back to the array it was given. */
+function copyBack({ how, given, copy }: Placed): void {
+  if (!how.writes || !copy) return
+  if (given instanceof (how.Type as unknown as Function)) given.set(copy)
+  else {
+    // It was converted on the way in, so only what the kernel changed goes back: a Float32Array's 1.1
+    // isn't JavaScript's.
+    const was = new how.Type(given)
+    for (let i = 0; i < given.length; i++)
+      if (!Object.is(was[i], copy[i])) given[i] = copy[i]!
+  }
+  const kept = places.get(given)?.copy
+  if (kept && kept !== copy) kept.set(given)
+}
+
+/** Calls a kernel that takes arrays. */
+function $run(
+  name: string,
+  exported: string,
+  takes: readonly (Take | null)[],
+  given: readonly (TypedArray | number)[]
+): number {
+  const run = $kernel(name, exported)
+  const call: Placed[] = []
+  try {
+    const args = given.map((value, i) => {
+      const how = takes[i]
+      return how
+        ? placeIn(call, name, how, value as TypedArray)
+        : (value as number)
+    })
+    try {
+      return run(...args)
+    } finally {
+      // even if it stopped half way, as JavaScript would leave them
+      call.forEach(copyBack)
+    }
+  } finally {
+    for (const { block } of call) if (block) release(block)
+  }
 }
 `

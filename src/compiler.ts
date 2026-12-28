@@ -1878,7 +1878,6 @@ function compileSIMDCall(
   args: acorn.Expression[],
   ctx: CompileContext
 ): number[] {
-  ctx.needsMemory = true
   const code: number[] = []
 
   switch (name) {
@@ -1887,6 +1886,7 @@ function compileSIMDCall(
       // f32x4_load(arrayPtr, byteOffset) → v128
       const pointer = compileFloatsPointer(name, args[0], ctx)
       if (!pointer) return []
+      ctx.needsMemory = true
       code.push(...pointer)
       code.push(...compileExpression(args[1], ctx))
       const offType = inferExprType(args[1], ctx)
@@ -1903,6 +1903,7 @@ function compileSIMDCall(
       // f32x4_store(arrayPtr, byteOffset, v128value) → void (push dummy for drop)
       const pointer = compileFloatsPointer(name, args[0], ctx)
       if (!pointer) return []
+      ctx.needsMemory = true
       code.push(...pointer)
       ctx.writes.add((args[0] as acorn.Identifier).name)
       code.push(...compileExpression(args[1], ctx))

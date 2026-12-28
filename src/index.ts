@@ -7,3 +7,4 @@
 export { compileKernels, ARRAY_TYPES } from './compiler'
 export type { Kernel, KernelExport, ModuleResult } from './compiler'
 export { writeModule, KernelError } from './module'
+export type { ModuleOptions } from './module'

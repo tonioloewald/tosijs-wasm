@@ -27,14 +27,15 @@ describe('arrays', () => {
     expect([...outside]).toEqual([6, 8])
   })
 
-  it('and one made by buffer really isn’t copied: a kernel sees one array under two names', async () => {
+  it('a kernel sees one array under two names as one', async () => {
     const m =
       await load(`wasm function f(to: Float32Array, from: Float32Array): f64 { to[0] = 7.0
   return from[0] }`)
     const inside = m.buffer(Float32Array, 1)
     expect(m.f(inside, inside)).toBe(7)
     const outside = new Float32Array(1)
-    expect(m.f(outside, outside)).toBe(0) // two copies
+    expect(m.f(outside, outside)).toBe(7) // one copy, as in JavaScript
+    expect(outside[0]).toBe(7)
   })
 
   it('a plain array, or one of another kind, is converted, and nothing else is touched', async () => {
@@ -107,10 +108,10 @@ wasm function cut(from: Float32Array, to: Int32Array, n: i32): f64 { for (let i 
     const { double, buffer } = await load(DOUBLE)
     buffer(Float32Array, 15 * 1024 * 1024)
     expect(() => buffer(Float32Array, 2 * 1024 * 1024)).toThrow(
-      /no room for 8388608 bytes: 4194304 of 67108864 are left/
+      /no room for a buffer: 8388608 bytes, and the largest free piece is 4194304 of 67108864/
     )
     expect(() => double(new Float32Array(2 * 1024 * 1024), 1)).toThrow(
-      /'double' has no room to copy 'xs' in/
+      /no room for the copy of 'xs' that 'double' needs/
     )
     // and what still fits still works
     const small = new Float32Array([1])
@@ -229,13 +230,18 @@ wasm function c(x: f64): f64 { return Math.sin(x) }`)
       writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
       writeFileSync(
         join(dir, 'use.ts'),
-        `import { buffer, clear, dot, ready } from './arrays.js'
+        `import { buffer, clear, dot, ready, space, type Space } from './arrays.js'
 import { twice } from './numbers.js'
 await ready
 const a: Float32Array = buffer(Float32Array, 4)
 a.set([1, 2, 3, 4])
 const n: number = dot(a, new Float32Array([1, 1, 1, 1]), 4)
 clear(a, 2)
+const body: Space = space()
+const kept: Float32Array = body.keep(new Float32Array([1, 2]))
+clear(kept, 1)
+body.changed(kept)
+body.free()
 console.log(n, twice(21), [...a].join(' '))
 `
       )

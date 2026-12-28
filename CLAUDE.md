@@ -19,8 +19,9 @@ this package, so there is time to get the shape right.
 | | |
 | --- | --- |
 | Kernels to bytes (`src/compiler.ts`) | Works. From tjs-lang almost as it was |
-| Bytes to a `.ts` module (`src/module.ts`) | Works, with tjs-lang's memory handling, which #5964 replaces: 64 MB, nothing given back, copies both ways |
-| **Reading kernels out of a `.ts` file** | **Not built, and not designed** |
+| Bytes to a `.ts` module (`src/module.ts`) | Works |
+| Memory: given back, its size chosen, copied only where needed | Works (`src/memory.test.ts`) |
+| **Reading kernels out of a `.ts` file** | **Not built.** Three ways are proposed on [#6031](https://virta.tosijs.net/?6031); the owner chooses |
 | **The command that writes the module beside it** | **Not built** |
 | Checking a kernel against its JavaScript version | Not built |
 | `f64x2`, `while`, `break`, `&&`, `\|\|`, `? :`, `i32` and `f32` results | Not built |

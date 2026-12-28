@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { compileKernels, type Kernel } from './compiler'
-import { writeModule } from './module'
+import { writeModule, type ModuleOptions } from './module'
 
 const closing = (text: string, from: number, open: string, close: string) => {
   for (let i = from, depth = 1; i < text.length; i++) {
@@ -49,20 +49,23 @@ export function kernelsIn(text: string): Kernel[] {
 export const corpus = (name: string): string =>
   readFileSync(join(import.meta.dir, 'corpus', `${name}.kernels`), 'utf8')
 
-/** The module `writeModule` writes for a text's kernels, loaded. A new instance on every call. */
-export async function load(kernels: string | Kernel[]): Promise<any> {
+/** The module `writeModule` writes for these kernels, loaded. A new instance on every call. */
+export async function loadWith(
+  kernels: Kernel[],
+  options?: ModuleOptions
+): Promise<any> {
   const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-'))
   try {
     const file = join(dir, 'kernels.wasm.ts')
-    writeFileSync(
-      file,
-      writeModule(typeof kernels === 'string' ? kernelsIn(kernels) : kernels)
-    )
+    writeFileSync(file, writeModule(kernels, options))
     return await import(file)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+export const load = (kernels: string | Kernel[]): Promise<any> =>
+  loadWith(typeof kernels === 'string' ? kernelsIn(kernels) : kernels)
 
 /** Why a text's kernels don't compile. */
 export const refusal = (text: string): string => {

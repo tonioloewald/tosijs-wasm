@@ -21,6 +21,21 @@ it('the README’s kernel compiles and gives the right answer', async () => {
   expect(dot(a, new Float32Array(1024).fill(3), 1024)).toBe(6144)
 })
 
+it('the memory example does what its comments say', async () => {
+  const code = /```ts\n(const body = space[\s\S]*?)```/.exec(
+    page('docs/kernels.md')
+  )![1]
+  const m = await load(
+    'wasm function first(xs: Float32Array): f64 { return xs[0] }'
+  )
+  const [cells, table] = new Function(
+    'space',
+    `${code.replace('body.free()', '')}; return [cells, table]`
+  )(m.space)
+  expect(cells).toHaveLength(1024)
+  expect(m.first(table)).toBe(1)
+})
+
 const inBody = (line: string) =>
   `wasm function f(a: f64, b: f64, i: i32, j: i32, xs: Float32Array): f64 { let v = f32x4_splat(a)
   let k = 0

@@ -46,17 +46,19 @@ const text = writeModule([
 ])
 ```
 
-The module has one export for each kernel, `buffer` and `ready`:
+The module has one export for each kernel, and `space`, `buffer` and `ready`:
 
 ```ts
-import { buffer, dot } from './vectors.wasm'
+import { dot, space } from './vectors.wasm'
 
-const a = buffer(Float32Array, 1024) // in the kernels' memory, so no call copies it
-dot(a, new Float32Array(1024), 1024) // an ordinary array is copied in and out
+const body = space()
+const a = body.keep(new Float32Array(1024)) // copied in once, for every call
+dot(a, new Float32Array(1024), 1024) // any other array is copied in for the call
+body.free() // gives the room back
 ```
 
 [docs/kernels.md](docs/kernels.md) says what a kernel may contain, what its numbers mean, and what the
-limits are.
+limits are. Keeping data in the kernels' memory can matter more than the kernel: its Memory section says how.
 
 ## Licence
 

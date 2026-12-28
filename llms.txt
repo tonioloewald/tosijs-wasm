@@ -3,7 +3,7 @@
 > WebAssembly kernels beside your TypeScript, with SIMD and no toolchain. Not released yet.
 
 - [README](README.md): what it is for, what works today
-- [docs/kernels.md](docs/kernels.md): what a kernel may contain, what its numbers mean, the module that is written, the limits
+- [docs/kernels.md](docs/kernels.md): what a kernel may contain, what its numbers mean, the module that is written, its memory, the limits
 - [CHANGELOG](CHANGELOG.md): what differs from tjs-lang's kernels
 
 ## Entries
