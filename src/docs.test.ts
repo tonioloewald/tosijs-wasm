@@ -37,7 +37,8 @@ it('the memory example does what its comments say', async () => {
 })
 
 const inBody = (line: string) =>
-  `wasm function f(a: f64, b: f64, i: i32, j: i32, xs: Float32Array): f64 { let v = f32x4_splat(a)
+  `wasm function f(a: f64, b: f64, i: i32, j: i32, xs: Float32Array, ds: Float64Array): f64 { let v = f32x4_splat(a)
+  let w = f64x2_splat(a)
   let k = 0
   ${line}
   return 0.0 }`
@@ -46,11 +47,13 @@ it('everything the page offers compiles', async () => {
   const kernels = page('docs/kernels.md')
   const math = /`Math\.sqrt`, (.*)/.exec(kernels)![1].match(/\w+/g)!
   const line4 = (names: string) => names.match(/`(?:f32x4_)?(\w+)`/g)!
-  const four = [...kernels.matchAll(/^\| (`f32x4_(?:add|eq)`.*?) \|/gm)]
-    .flatMap((m) => line4(m[1]))
-    .map((n) => n.replace(/`|f32x4_/g, ''))
+  const row = (first: string) =>
+    line4(
+      new RegExp(`^\\| (\`f32x4_${first}\`.*?) \\|`, 'm').exec(kernels)![1]
+    ).map((n) => n.replace(/`|f32x4_/g, ''))
+  const [two, one, compare] = [row('add'), row('neg'), row('eq')]
   expect(math).toEqual(['abs', 'floor', 'ceil', 'trunc', 'min', 'max'])
-  expect(four).toHaveLength(14)
+  expect([two.length, one.length, compare.length]).toEqual([6, 6, 6])
   const lines = [
     'let x = a\n x += b\n x -= b\n x *= b\n x /= b',
     'if (a > b) { k = 1 } else { k = 2 }',
@@ -60,10 +63,21 @@ it('everything the page offers compiles', async () => {
         : `let x = Math.${m}(a)`
     ),
     ...['%', '|', '&', '^', '<<', '>>', '>>>'].map((o) => `k = i ${o} j`),
-    ...four.map((o) =>
-      ['neg', 'sqrt'].includes(o) ? `v = f32x4_${o}(v)` : `v = f32x4_${o}(v, v)`
-    ),
-    'v = f32x4_select(f32x4_lt(v, v), v, v)',
+    'while (k < 3) { k++ }\n do { k-- } while (k > 0)',
+    'for (let n = 0; n < 9; n++) { if (n == 1) { continue }\n break }',
+    'if (a > 0 && b > 0 || !(a < b)) { k = 1 }',
+    'let x = a > b ? a : b',
+    ...['f32x4', 'f64x2'].flatMap((lanes) => {
+      const x = lanes === 'f32x4' ? 'v' : 'w'
+      return [
+        ...one.map((o) => `${x} = ${lanes}_${o}(${x})`),
+        ...two.map((o) => `${x} = ${lanes}_${o}(${x}, ${x})`),
+        ...compare.map((o) => `let m = ${lanes}_${o}(${x}, ${x})`),
+        `${x} = ${lanes}_select(${lanes}_lt(${x}, ${x}), ${x}, ${x})`,
+        `if (${lanes}_any_true(${lanes}_lt(${x}, ${x}))) { k = 1 }`,
+      ]
+    }),
+    'w = f64x2_load(ds, 0)\n f64x2_store(ds, 0, f64x2_replace_lane(w, 1, f64x2_extract_lane(w, 0)))',
     'v = f32x4_replace_lane(v, 2, a)',
     'v = f32x4_load(xs, 0)\n f32x4_store(xs, 0, v)',
   ]
@@ -73,12 +87,12 @@ it('everything the page offers compiles', async () => {
 
 it('everything it says is missing is refused, by name', () => {
   for (const [line, name] of [
-    ['while (k < 3) { k = k + 1 }', /While/],
-    ['for (let n = 0; n < 9; n++) { break }', /Break/],
-    ['if (a > 0.0 && b > 0.0) { k = 1 }', /Logical/],
-    ['if (a > 0.0 || b > 0.0) { k = 1 }', /Logical/],
-    ['k = a > b ? 1 : 2', /Conditional/],
+    ['switch (k) { case 1: k = 2 }', /Switch/],
+    ['out: for (;;) { break out }', /label/],
+    ['k %= 2', /%=/],
+    ['k |= 2', /\|=/],
     ['let x = Math.sin(a)', /Math\.sin/],
+    ['let x = Math.pow(a, b)', /Math\.pow/],
   ] as const)
     expect(refusal(inBody(line))).toMatch(name)
 })

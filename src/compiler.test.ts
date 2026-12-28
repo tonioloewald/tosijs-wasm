@@ -1175,11 +1175,13 @@ describe('several kernels in one module', () => {
         {
           id: 'b0',
           params: ['a: f64', 'b: f64'],
+          returnType: 'f64',
           body: 'return a + b',
         },
         {
           id: 'b1',
           params: ['x: f64', 'y: f64'],
+          returnType: 'f64',
           body: 'return x * y',
         },
       ]
@@ -1208,6 +1210,7 @@ describe('several kernels in one module', () => {
         {
           id: 'ok0',
           params: ['a: f64'],
+          returnType: 'f64',
           body: 'return a + 1',
         },
         {
@@ -1219,6 +1222,7 @@ describe('several kernels in one module', () => {
         {
           id: 'ok1',
           params: ['b: f64'],
+          returnType: 'f64',
           body: 'return b * 2',
         },
       ]
@@ -1268,6 +1272,7 @@ describe('several kernels in one module', () => {
         {
           id: 'b0',
           params: ['a: f64'],
+          returnType: 'f64',
           body: 'return a + 1',
         },
       ]
@@ -1284,6 +1289,7 @@ describe('several kernels in one module', () => {
         {
           id: 'b0',
           params: ['a: f64'],
+          returnType: 'f64',
           body: 'return a + 1',
         },
         {
@@ -1302,6 +1308,7 @@ describe('several kernels in one module', () => {
         {
           id: 'sum',
           params: ['a: f64', 'b: f64'],
+          returnType: 'f64',
           body: 'return a + b',
         },
         {

@@ -6,17 +6,18 @@ What a kernel may contain, what its numbers mean, and what the module written fo
 
 A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this much of it:
 
-- `let`, assignment (`+=` and the like too), `if` and `else`, `for`, `return`
+- `let`, assignment (`+=`, `-=`, `*=`, `/=`, `++` and `--` too)
+- `if` and `else`, `? :`, `&&`, `||`, `!`
+- `for`, `while`, `do while`, `break`, `continue`, `return`
 - arithmetic and comparisons
 - reading and writing an array parameter: `xs[i]`
 - `Math.sqrt`, `abs`, `floor`, `ceil`, `trunc`, `min`, `max`
 - calls to the other kernels of the same module, in any order
-- the `f32x4_*` operations
+- the `f32x4_*` and `f64x2_*` operations
 
-Anything else doesn't compile, and the message names it. **Not there yet, and you may miss them:**
-`while`, `break`, `&&`, `||` and `? :`. Write one `if` inside another. Nothing can call out to JavaScript,
-so there is no `Math.sin`. A kernel returns only with `return`: a last line that is a bare `a + b` is
-refused.
+Anything else doesn't compile, and the message names it. **You may miss** `switch`, labels, and `%=` and
+the bitwise assignments. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
+kernel returns only with `return`: a last line that is a bare `a + b` is refused.
 
 A kernel can't allocate. The arrays it works on, the one for its results included, are given to it. It
 can read and write their elements, and pass one on to another kernel that takes the same kind.
@@ -30,8 +31,9 @@ can read and write their elements, and pass one on to another kernel that takes 
 | `i32` | A 32-bit integer |
 | `Float32Array`, `Float64Array`, `Int8Array`, `Uint8Array`, `Int16Array`, `Uint16Array`, `Int32Array` | The array |
 
-A kernel returns an `f64` or nothing. `Uint32Array`, `Uint8ClampedArray` and `i64` are refused for now,
-because they would give wrong numbers.
+A kernel returns an `f64`, an `f32`, an `i32` or nothing. One that says it returns a number has to, on every
+way through. `Uint32Array`, `Uint8ClampedArray` and `i64` are refused for now, because they would give
+wrong numbers.
 
 ## What its numbers mean
 
@@ -50,24 +52,36 @@ because they would give wrong numbers.
 
 `%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` need `i32` on both sides.
 
+**`f32` is single precision**, and an element of a `Float32Array` is one. Arithmetic on `f32`s alone, or
+with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it
+JavaScript's.
+
 **`let i = 0` is an `i32`; `let x = 0.0` is an `f64`.** Start a variable at `0.0` if it will hold a
 fraction. Putting one in an `i32` drops the fraction, and a value it can't hold (`NaN`, or beyond 32
-bits) throws.
+bits) throws. A `let x` with no value is `NaN`.
 
-## Four at a time
+Any number can be a condition, as in JavaScript: 0 and `NaN` are false. A comparison gives 1 or 0.
 
-An `f32x4` is four single-precision numbers handled together.
+## Four at a time, or two
+
+An `f32x4` is four single-precision numbers handled together, and an `f64x2` is two doubles.
 
 | Operation | |
 | --- | --- |
 | `f32x4_splat(x)` | four copies of `x` |
 | `f32x4_load(xs, offset)`, `f32x4_store(xs, offset, v)` | four elements of a `Float32Array`. **The offset is in bytes:** element `i` is at `i * 4` |
 | `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a constant number |
-| `f32x4_add`, `sub`, `mul`, `div`, `min`, `max`, `neg`, `sqrt` | |
+| `f32x4_add`, `sub`, `mul`, `div`, `min`, `max` | of two |
+| `f32x4_neg`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` | of one |
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
 | `f32x4_select(mask, a, b)` | from `a` where the mask is true, from `b` where it isn't |
+| `f32x4_any_true(mask)` | 1 if any of the four is true, for an `if` |
 
-A loop that steps by four needs a length that is a multiple of four. Pad the arrays.
+`f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
+what JavaScript gives, to the last bit.
+
+A loop that steps by four needs a length that is a multiple of four. Pad the arrays, or do the last few one
+at a time.
 
 ## The module
 

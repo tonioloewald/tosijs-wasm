@@ -21,6 +21,14 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
 - **The same array given twice is one array.** It was two copies, and what was written could be lost.
   Different arrays that share memory are refused if the kernel writes to one.
 - **A part of a `buffer` is refused.** Pass the buffer, and where to start as a number.
+- **New:** `while`, `do while`, `break`, `continue`, `&&`, `||`, `? :`, any number as a condition, `f64x2_*`,
+  `f32x4_abs`, `floor`, `ceil`, `trunc` and `any_true`, and results that are `i32` or `f32`.
+- **`xs[i] /= 2` divides.** It added. `xs[i] *= 0.5` in an array of whole numbers gave 0.
+- **`Math.min` and `Math.max` look at every argument**, not the last two.
+- **`xs[i] = value` works out `i` first**, as JavaScript does.
+- **`let x` with no value is `NaN`** on every turn of a loop. It kept what the last turn left there.
+- **A kernel that returns a number says so, and always does.** Anything else is refused.
+- **Vectors of different kinds don't mix.** A mask isn't a vector, and four singles aren't two doubles.
 - **An array in a kernel is only an array.** Used as a number it was its address, and one handed to a
   kernel that takes another kind was read as that kind. Both are refused, and so are assigning to an
   array parameter and `f32x4_load` from anything but a `Float32Array`.

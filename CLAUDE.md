@@ -24,7 +24,7 @@ this package, so there is time to get the shape right.
 | **Reading kernels out of a `.ts` file** | **Not built.** Three ways are proposed on [#6031](https://virta.tosijs.net/?6031); the owner chooses |
 | **The command that writes the module beside it** | **Not built** |
 | Checking a kernel against its JavaScript version | Not built |
-| `f64x2`, `while`, `break`, `&&`, `\|\|`, `? :`, `i32` and `f32` results | Not built |
+| The language: `docs/kernels.md`, run against JavaScript in `src/language.test.ts` | Works |
 
 `src/kernels.probe.ts` reads tjs-lang's `wasm function` notation so that the tests can run real kernels.
 It is for the tests. Don't ship it or grow it into the reader.
