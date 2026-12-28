@@ -85,4 +85,8 @@ within two days, so ask when the candidate is ready:
 npm trust github tosijs-wasm --file publish.yml --repo tonioloewald/tosijs-wasm --allow-stage-publish
 ```
 
-Work is tracked on the **Virta board**, project `tosijs-wasm`.
+Work is tracked on the **Virta board**, project `tosijs-wasm`. Name a card to a person as
+[#n](https://virta.tosijs.net/?n); commit subjects keep `(board #n)`.
+
+Not applicable: the test checklist rollout ([#4679](https://virta.tosijs.net/?4679)) — there is no page
+a person can open.
