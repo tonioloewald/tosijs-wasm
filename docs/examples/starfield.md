@@ -3,6 +3,7 @@
 # Starfield
 
 Half a million stars, moved, projected and drawn into the picture on every frame. Move the pointer to steer.
+It fills the space it has, so try it full screen.
 Switch between the kernel and JavaScript, and watch the time a frame takes.
 
 ```js
@@ -28,7 +29,7 @@ const { fly, space } = await load([
       let vx = f32x4_splat(dx)
       let vy = f32x4_splat(dy)
       let vz = f32x4_splat(dz)
-      let zoom = f32x4_splat(width * 0.7)
+      let zoom = f32x4_splat(Math.max(width, height) * 0.7)
       let zero = f32x4_splat(0.0)
       let right = f32x4_splat(width - 1)
       let bottom = f32x4_splat(height - 1)
@@ -93,7 +94,7 @@ const { fly, space } = await load([
 
 // The same in JavaScript, one star at a time, and in one function so that nothing is in its way.
 function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {
-  const zoom = width * 0.7
+  const zoom = Math.max(width, height) * 0.7
   const midX = width / 2
   const midY = height / 2
   for (let i = 0; i < n; i++) {
@@ -127,24 +128,16 @@ function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {
 }
 
 const STARS = 500000
-const width = 960
-const height = 480
 const room = space()
-const make = (Type, length) => ({ kernel: room.buffer(Type, length), js: new Type(length) })
-const stars = [make(Float32Array, STARS), make(Float32Array, STARS), make(Float32Array, STARS)]
-const pixels = make(Int32Array, width * height)
+const make = (room, Type, length) => ({ kernel: room.buffer(Type, length), js: new Type(length) })
+const stars = [1, 2, 3].map(() => make(room, Float32Array, STARS))
 for (let i = 0; i < STARS; i++) {
   stars[0].kernel[i] = (Math.random() * 2 - 1) * SIZE
   stars[1].kernel[i] = (Math.random() * 2 - 1) * SIZE
   stars[2].kernel[i] = 1 + Math.random() * (DEPTH - 1)
 }
-// The picture is the kernel's own memory, seen as bytes: nothing is copied on the way.
-const picture = (ints) =>
-  new ImageData(new Uint8ClampedArray(ints.buffer, ints.byteOffset, ints.byteLength), width, height)
-const pictures = { kernel: picture(pixels.kernel), js: picture(pixels.js) }
-
-preview.innerHTML = `<canvas width="${width}" height="${height}"></canvas>
-  <div><button></button> <output></output></div>`
+preview.innerHTML = `<div class="bar"><button></button> <output></output></div>
+  <div class="sky"><canvas></canvas></div>`
 const [canvas, button, output] = ['canvas', 'button', 'output'].map((name) => preview.querySelector(name))
 const context = canvas.getContext('2d')
 let by = 'kernel'
@@ -165,9 +158,37 @@ button.addEventListener('click', () => {
   label()
 })
 
+// The longer side is 960 to 1920 pixels: finer, and a star is too small to see.
+// A new size gives the old picture's memory back.
+let width, height, pixels, pictures, pictureRoom
+function resize() {
+  const box = canvas.parentElement.getBoundingClientRect()
+  if (!box.width || !box.height) return
+  const side = Math.max(box.width, box.height)
+  const scale = Math.min(Math.max(side, 960), 1920) / side
+  const [w, h] = [Math.round(box.width * scale), Math.round(box.height * scale)]
+  if (w === width && h === height) return
+  pictureRoom?.free()
+  pictureRoom = space()
+  canvas.width = width = w
+  canvas.height = height = h
+  pixels = make(pictureRoom, Int32Array, w * h)
+  // The picture is the kernel's own memory, seen as bytes: nothing is copied on the way.
+  const picture = (ints) =>
+    new ImageData(new Uint8ClampedArray(ints.buffer, ints.byteOffset, ints.byteLength), w, h)
+  pictures = { kernel: picture(pixels.kernel), js: picture(pixels.js) }
+  times.kernel = []
+  times.js = []
+}
+
 let frames = 0
 function frame() {
-  if (!canvas.isConnected) return room.free()
+  if (!canvas.isConnected) {
+    pictureRoom?.free()
+    return room.free()
+  }
+  resize()
+  if (!pixels) return requestAnimationFrame(frame)
   const [xs, ys, zs] = stars.map((one) => one[by])
   const move = [-steer[0] * 12, -steer[1] * 12, 3]
   const start = performance.now()
@@ -188,17 +209,29 @@ requestAnimationFrame(frame)
 ```
 
 ```css
+.preview {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.preview .sky {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
 .preview canvas {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
   cursor: crosshair;
   touch-action: pan-y;
 }
-.preview div {
+.preview .bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px;
+  padding: 8px 10px;
 }
 .preview output {
   white-space: pre-wrap;
@@ -216,6 +249,6 @@ requestAnimationFrame(frame)
   distances says whether a star is inside, and `f32x4_any_true` whether any of the four is.
 - **Drawing is one star at a time.** Four stars land on four unrelated pixels, so `plot` is ordinary code, in a
   kernel that `fly` calls. That part gains less.
-- **`room.free()`** gives the memory back when the example goes.
+- **`free()`** gives memory back: the picture's when its size changes, and all of it when the example goes.
 
 The number of stars is a multiple of four, as the loop needs.
