@@ -83,14 +83,14 @@ button.textContent = 'Measure'
 const results = document.createElement('table')
 preview.append(button, results)
 
-const show = (cells, tag = 'td') => {
-  const line = results.insertRow()
-  for (const cell of cells) {
-    const one = document.createElement(tag)
+// A column for each table, so that it fits a phone.
+const names = ['Milliseconds', 'JavaScript', 'Kernel, copied', 'Kernel, kept', 'Same row']
+const show = (cells, tag = 'td') =>
+  cells.forEach((cell, i) => {
+    const one = document.createElement(i ? tag : 'th')
     one.textContent = cell
-    line.append(one)
-  }
-}
+    results.rows[i].append(one)
+  })
 // The middle of many runs, each long enough for a coarse clock.
 const time = (job) => {
   const runs = []
@@ -109,7 +109,8 @@ const time = (job) => {
 button.addEventListener('click', async () => {
   button.disabled = true
   results.replaceChildren()
-  show(['Table', 'JavaScript', 'Kernel, copied', 'Kernel, kept', 'Same row'], 'th')
+  for (const name of names) results.insertRow()
+  show(names, 'th')
   for (const [rows, width] of [[10000, 128], [10000, 384], [2000, 1536]]) {
     await new Promise((done) => setTimeout(done, 30))
     if (!preview.isConnected) return
@@ -122,8 +123,8 @@ button.addEventListener('click', async () => {
     const kept = time(() => search(table, query, rows, width))
     const same = search(table, query, rows, width) === searchJS(table, query, rows, width)
     room.free()
-    const against = (ms) => `${ms.toFixed(2)} ms (${(js / ms).toFixed(1)}×)`
-    show([`${rows} × ${width}`, `${js.toFixed(2)} ms`, against(copied), against(kept), same ? 'yes' : 'NO'])
+    const against = (ms) => `${ms.toFixed(2)} (${(js / ms).toFixed(1)}×)`
+    show([`${rows} × ${width}`, js.toFixed(2), against(copied), against(kept), same ? 'yes' : 'NO'])
   }
   button.disabled = false
 })
@@ -134,12 +135,14 @@ button.addEventListener('click', async () => {
   margin: 10px;
 }
 .preview table {
-  margin: 0 10px 10px;
+  margin: 0 6px 10px;
+  font-size: 14px;
+  line-height: 1.3;
   border-collapse: collapse;
 }
 .preview th,
 .preview td {
-  padding: 6px 12px;
+  padding: 5px 6px;
   text-align: right;
   border-bottom: 1px solid #8884;
 }

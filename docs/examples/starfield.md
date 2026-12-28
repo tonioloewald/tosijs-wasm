@@ -192,6 +192,7 @@ requestAnimationFrame(frame)
   display: block;
   width: 100%;
   cursor: crosshair;
+  touch-action: pan-y;
 }
 .preview div {
   display: flex;

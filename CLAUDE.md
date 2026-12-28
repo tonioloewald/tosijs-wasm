@@ -99,5 +99,8 @@ release tag, or by hand: `gh workflow run pages.yml`.
 - A `js` fence in `docs/` **runs** in the page. Use `typescript` for code that is only shown.
 - An example shows its kernel against **the best JavaScript we can write** for the job, with both times.
   `src/examples.test.ts` runs the two against each other.
+- `bun start` needs a local certificate once: `bunx tosijs-dev-certs`. It writes `tls/`, a private key
+  that is never committed.
+- Look at an example at a phone's width too. Its frame is 320 pixels high and cuts off the rest.
 - Hand a feature or a fix a person has to judge to the owner as a test checklist
   (`bunx tosijs-checklist post`), and wait for it as for CI.
