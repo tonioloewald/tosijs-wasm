@@ -9,7 +9,7 @@ const page = (path: string) =>
   readFileSync(join(import.meta.dir, '..', path), 'utf8')
 
 it('the README’s kernel compiles and gives the right answer', async () => {
-  const code = /```ts\nimport \{ writeModule.*?\n([\s\S]*?)```/.exec(
+  const code = /```typescript\nimport \{ writeModule.*?\n([\s\S]*?)```/.exec(
     page('README.md')
   )![1]
   const kernels = new Function('writeModule', `${code}; return text`)(
@@ -22,7 +22,7 @@ it('the README’s kernel compiles and gives the right answer', async () => {
 })
 
 it('the memory example does what its comments say', async () => {
-  const code = /```ts\n(const body = space[\s\S]*?)```/.exec(
+  const code = /```typescript\n(const body = space[\s\S]*?)```/.exec(
     page('docs/kernels.md')
   )![1]
   const m = await load(

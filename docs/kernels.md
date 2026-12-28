@@ -1,3 +1,5 @@
+<!--{"title": "Kernels", "headTitle": "Kernels: the language, its numbers and its memory", "order": 10, "description": "What a WebAssembly kernel may contain, what its numbers mean, how its memory works, and what is refused."}-->
+
 # Kernels
 
 What a kernel may contain, what its numbers mean, and what the module written for it does.
@@ -105,7 +107,7 @@ which the compiler finds out by itself, so there is nothing to declare.
 
 **If you call often with the same data, put it in a `space`.** It stays there, and calls don't copy it:
 
-```ts
+```typescript
 const body = space()
 
 const cells = body.buffer(Float32Array, 1024) // made in there: fill it, and pass it

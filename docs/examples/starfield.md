@@ -1,0 +1,220 @@
+<!--{"title": "Starfield", "parent": "Examples", "order": 1, "description": "Half a million stars moved, projected and drawn on every frame, by a kernel or by JavaScript."}-->
+
+# Starfield
+
+Half a million stars, moved, projected and drawn into the picture on every frame. Move the pointer to steer.
+Switch between the kernel and JavaScript, and watch the time a frame takes.
+
+```js
+import { load } from 'tosijs-wasm/demo'
+
+const DEPTH = 1000
+const SIZE = 1000 // stars are from -SIZE to SIZE across, and come round again
+
+const { fly, space } = await load([
+  {
+    name: 'fly',
+    params: [
+      'xs: Float32Array', 'ys: Float32Array', 'zs: Float32Array', 'n: i32',
+      'dx: f32', 'dy: f32', 'dz: f32',
+      'pixels: Int32Array', 'width: i32', 'height: i32',
+    ],
+    body: `
+      let far = f32x4_splat(${DEPTH}.0)
+      let edge = f32x4_splat(${SIZE}.0)
+      let minus = f32x4_splat(-${SIZE}.0)
+      let across = f32x4_splat(${SIZE * 2}.0)
+      let one = f32x4_splat(1.0)
+      let vx = f32x4_splat(dx)
+      let vy = f32x4_splat(dy)
+      let vz = f32x4_splat(dz)
+      let zoom = f32x4_splat(width * 0.7)
+      let zero = f32x4_splat(0.0)
+      let right = f32x4_splat(width - 1)
+      let bottom = f32x4_splat(height - 1)
+      let midX = f32x4_splat(width / 2)
+      let midY = f32x4_splat(height / 2)
+      for (let i = 0; i < n; i += 4) {
+        let at = i * 4
+        // move, and bring round what has left
+        let x = f32x4_add(f32x4_load(xs, at), vx)
+        x = f32x4_select(f32x4_gt(x, edge), f32x4_sub(x, across), x)
+        x = f32x4_select(f32x4_lt(x, minus), f32x4_add(x, across), x)
+        let y = f32x4_add(f32x4_load(ys, at), vy)
+        y = f32x4_select(f32x4_gt(y, edge), f32x4_sub(y, across), y)
+        y = f32x4_select(f32x4_lt(y, minus), f32x4_add(y, across), y)
+        let z = f32x4_sub(f32x4_load(zs, at), vz)
+        z = f32x4_select(f32x4_lt(z, one), f32x4_add(z, far), z)
+        f32x4_store(xs, at, x)
+        f32x4_store(ys, at, y)
+        f32x4_store(zs, at, z)
+        // where it is in the picture, and how bright
+        let scale = f32x4_div(zoom, z)
+        let sx = f32x4_add(f32x4_mul(x, scale), midX)
+        let sy = f32x4_add(f32x4_mul(y, scale), midY)
+        // how far inside the nearest edge; below 0 is outside, and most stars are
+        let inside = f32x4_min(
+          f32x4_min(sx, f32x4_sub(right, sx)),
+          f32x4_min(sy, f32x4_sub(bottom, sy)))
+        if (!f32x4_any_true(f32x4_gt(inside, zero))) { continue }
+        let near = f32x4_sub(one, f32x4_div(z, far))
+        let light = f32x4_mul(f32x4_mul(near, near), f32x4_splat(255.0))
+        plot(pixels, width, height, f32x4_extract_lane(sx, 0), f32x4_extract_lane(sy, 0), f32x4_extract_lane(light, 0))
+        plot(pixels, width, height, f32x4_extract_lane(sx, 1), f32x4_extract_lane(sy, 1), f32x4_extract_lane(light, 1))
+        plot(pixels, width, height, f32x4_extract_lane(sx, 2), f32x4_extract_lane(sy, 2), f32x4_extract_lane(light, 2))
+        plot(pixels, width, height, f32x4_extract_lane(sx, 3), f32x4_extract_lane(sy, 3), f32x4_extract_lane(light, 3))
+      }`,
+  },
+  {
+    // the brightest star wins a pixel; a near one takes four
+    name: 'plot',
+    params: ['pixels: Int32Array', 'width: i32', 'height: i32', 'sx: f32', 'sy: f32', 'light: f32'],
+    body: `
+      if (sx <= 0 || sy <= 0 || sx >= width - 1 || sy >= height - 1) { return }
+      let x = 0
+      let y = 0
+      let v = 0
+      x = sx
+      y = sy
+      v = light
+      let at = y * width + x
+      if (v <= (pixels[at] & 255)) { return }
+      let blue = 0
+      blue = Math.min(255, v + 40)
+      let colour = -16777216 | (blue << 16) | (v << 8) | v
+      pixels[at] = colour
+      if (v > 150) {
+        pixels[at + 1] = colour
+        pixels[at + width] = colour
+        pixels[at + width + 1] = colour
+      }`,
+  },
+])
+
+// The same in JavaScript, one star at a time, and in one function so that nothing is in its way.
+function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {
+  const zoom = width * 0.7
+  const midX = width / 2
+  const midY = height / 2
+  for (let i = 0; i < n; i++) {
+    let x = xs[i] + dx
+    if (x > SIZE) x -= SIZE * 2
+    if (x < -SIZE) x += SIZE * 2
+    let y = ys[i] + dy
+    if (y > SIZE) y -= SIZE * 2
+    if (y < -SIZE) y += SIZE * 2
+    let z = zs[i] - dz
+    if (z < 1) z += DEPTH
+    xs[i] = x
+    ys[i] = y
+    zs[i] = z
+    const scale = zoom / z
+    const sx = x * scale + midX
+    const sy = y * scale + midY
+    if (sx <= 0 || sy <= 0 || sx >= width - 1 || sy >= height - 1) continue
+    const near = 1 - z / DEPTH
+    const v = (near * near * 255) | 0
+    const at = (sy | 0) * width + (sx | 0)
+    if (v <= (pixels[at] & 255)) continue
+    const colour = -16777216 | (Math.min(255, v + 40) << 16) | (v << 8) | v
+    pixels[at] = colour
+    if (v > 150) {
+      pixels[at + 1] = colour
+      pixels[at + width] = colour
+      pixels[at + width + 1] = colour
+    }
+  }
+}
+
+const STARS = 500000
+const width = 960
+const height = 480
+const room = space()
+const make = (Type, length) => ({ kernel: room.buffer(Type, length), js: new Type(length) })
+const stars = [make(Float32Array, STARS), make(Float32Array, STARS), make(Float32Array, STARS)]
+const pixels = make(Int32Array, width * height)
+for (let i = 0; i < STARS; i++) {
+  stars[0].kernel[i] = (Math.random() * 2 - 1) * SIZE
+  stars[1].kernel[i] = (Math.random() * 2 - 1) * SIZE
+  stars[2].kernel[i] = 1 + Math.random() * (DEPTH - 1)
+}
+// The picture is the kernel's own memory, seen as bytes: nothing is copied on the way.
+const picture = (ints) =>
+  new ImageData(new Uint8ClampedArray(ints.buffer, ints.byteOffset, ints.byteLength), width, height)
+const pictures = { kernel: picture(pixels.kernel), js: picture(pixels.js) }
+
+preview.innerHTML = `<canvas width="${width}" height="${height}"></canvas>
+  <div><button></button> <output></output></div>`
+const [canvas, button, output] = ['canvas', 'button', 'output'].map((name) => preview.querySelector(name))
+const context = canvas.getContext('2d')
+let by = 'kernel'
+let steer = [0.1, 0.05]
+const times = { kernel: [], js: [] }
+const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
+
+canvas.addEventListener('pointermove', (event) => {
+  const box = canvas.getBoundingClientRect()
+  steer = [(event.clientX - box.left) / box.width - 0.5, (event.clientY - box.top) / box.height - 0.5]
+})
+const label = () => (button.textContent = by === 'kernel' ? 'Use JavaScript' : 'Use the kernel')
+label()
+button.addEventListener('click', () => {
+  const next = by === 'kernel' ? 'js' : 'kernel'
+  for (const one of stars) one[next].set(one[by])
+  by = next
+  label()
+})
+
+let frames = 0
+function frame() {
+  if (!canvas.isConnected) return room.free()
+  const [xs, ys, zs] = stars.map((one) => one[by])
+  const move = [-steer[0] * 12, -steer[1] * 12, 3]
+  const start = performance.now()
+  pixels[by].fill(-16777216) // black
+  if (by === 'kernel') fly(xs, ys, zs, STARS, ...move, pixels.kernel, width, height)
+  else flyJS(xs, ys, zs, STARS, ...move, pixels.js, width, height)
+  times[by].push(performance.now() - start)
+  if (times[by].length > 60) times[by].shift()
+  context.putImageData(pictures[by], 0, 0)
+  if (++frames % 15 === 0)
+    output.textContent = [['kernel', 'Kernel'], ['js', 'JavaScript']]
+      .filter(([key]) => times[key].length > 5)
+      .map(([key, name]) => `${name}: ${middle(times[key]).toFixed(1)} ms a frame`)
+      .join('   ')
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+```
+
+```css
+.preview canvas {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
+}
+.preview div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+}
+.preview output {
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}
+```
+
+## What to look at
+
+- **The picture is the kernel's memory.** The kernel writes pixels into a `buffer`, and `ImageData` is made over
+  the same bytes, so a frame is drawn without copying the stars or the picture.
+- **No `if` where four stars go different ways.** A star that has left comes round again with `f32x4_select`,
+  which takes each of the four from one side or the other.
+- **Four stars are skipped with one question.** Most stars are outside the picture. The smallest of four
+  distances says whether a star is inside, and `f32x4_any_true` whether any of the four is.
+- **Drawing is one star at a time.** Four stars land on four unrelated pixels, so `plot` is ordinary code, in a
+  kernel that `fly` calls. That part gains less.
+- **`room.free()`** gives the memory back when the example goes.
+
+The number of stars is a multiple of four, as the loop needs.

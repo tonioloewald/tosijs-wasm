@@ -3,3 +3,8 @@ dist
 coverage
 *.tgz
 .DS_Store
+site
+.site
+.site-static
+site.last-good
+tls/

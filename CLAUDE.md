@@ -71,6 +71,7 @@ bun test                    # about a second
 bun run typecheck
 bun run format              # prettier; format:check only looks
 bun run build               # dist/
+bun start                   # the site, served; `bun run site` only builds it
 ```
 
 A pre-commit hook runs all but the build. Never bypass it with `--no-verify`.
@@ -89,5 +90,14 @@ npm trust github tosijs-wasm --file publish.yml --repo tonioloewald/tosijs-wasm 
 Work is tracked on the **Virta board**, project `tosijs-wasm`. Name a card to a person as
 [#n](https://virta.tosijs.net/?n); commit subjects keep `(board #n)`.
 
-Not applicable: the test checklist rollout ([#4679](https://virta.tosijs.net/?4679)) — there is no page
-a person can open.
+## The site
+
+https://wasm.tosijs.net, built by tosijs-ui from the README, `docs/` and `site.config.ts` into `site/`
+(not `docs/`, which is a source). `bun start` serves it. `.github/workflows/pages.yml` publishes it on a
+release tag, or by hand: `gh workflow run pages.yml`.
+
+- A `js` fence in `docs/` **runs** in the page. Use `typescript` for code that is only shown.
+- An example shows its kernel against **the best JavaScript we can write** for the job, with both times.
+  `src/examples.test.ts` runs the two against each other.
+- Hand a feature or a fix a person has to judge to the owner as a test checklist
+  (`bunx tosijs-checklist post`), and wait for it as for CI.

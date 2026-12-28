@@ -1,3 +1,5 @@
+<!--{"title": "Changelog", "order": 90, "description": "What changed in each version of tosijs-wasm, and what to change if you used kernels in tjs-lang."}-->
+
 # Changelog
 
 ## [Unreleased]

@@ -1,3 +1,5 @@
+<!--{"order": 0, "headTitle": "tosijs-wasm: WebAssembly kernels for TypeScript"}-->
+
 # tosijs-wasm
 
 Write a small function over typed arrays beside the TypeScript that uses it, and get WebAssembly,
@@ -7,6 +9,10 @@ dependency (acorn), and what it writes imports nothing.
 > **Not released yet.** The compiler works and is tested; it comes from
 > [tjs-lang](https://www.npmjs.com/package/tjs-lang). The part you would use, writing a kernel in a
 > `.ts` file and running one command, is not built.
+
+**See it run:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars, and
+[vector search](https://wasm.tosijs.net/vector-search/). Both compile their kernels in the page, and you can
+edit them.
 
 ## What it is for
 
@@ -26,7 +32,7 @@ Better JavaScript took the same search from 109 ms to 19, so try that first.
 `writeModule` takes kernels and gives back the text of a TypeScript module. Commit it, import it, and
 let `tsc` or a bundler do what it does with any other file.
 
-```ts
+```typescript
 import { writeModule } from 'tosijs-wasm'
 
 const text = writeModule([
@@ -48,7 +54,7 @@ const text = writeModule([
 
 The module has one export for each kernel, and `space`, `buffer` and `ready`:
 
-```ts
+```typescript
 import { dot, space } from './vectors.wasm'
 
 const body = space()
