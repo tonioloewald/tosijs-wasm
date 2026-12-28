@@ -28,16 +28,16 @@ const { fly, space } = await load([
       'pixels: Int32Array', 'width: i32', 'height: i32',
     ],
     body: `
-      let far = f32x4_splat(${DEPTH}.0)
-      let edge = f32x4_splat(${SIZE}.0)
-      let minus = f32x4_splat(-${SIZE}.0)
-      let across = f32x4_splat(${SIZE * 2}.0)
-      let one = f32x4_splat(1.0)
+      let far = f32x4_splat(${DEPTH})
+      let edge = f32x4_splat(${SIZE})
+      let minus = f32x4_splat(${-SIZE})
+      let across = f32x4_splat(${SIZE * 2})
+      let one = f32x4_splat(1)
       let vx = f32x4_splat(dx)
       let vy = f32x4_splat(dy)
       let vz = f32x4_splat(dz)
       let zoom = f32x4_splat(Math.max(width, height) * 0.7)
-      let zero = f32x4_splat(0.0)
+      let zero = f32x4_splat(0)
       let right = f32x4_splat(width - 1)
       let bottom = f32x4_splat(height - 1)
       let midX = f32x4_splat(width / 2)
@@ -66,7 +66,7 @@ const { fly, space } = await load([
           f32x4_min(sy, f32x4_sub(bottom, sy)))
         if (!f32x4_any_true(f32x4_gt(inside, zero))) { continue }
         let near = f32x4_sub(one, f32x4_div(z, far))
-        let light = f32x4_mul(f32x4_mul(near, near), f32x4_splat(255.0))
+        let light = f32x4_mul(f32x4_mul(near, near), f32x4_splat(255))
         plot(pixels, width, height, f32x4_extract_lane(sx, 0), f32x4_extract_lane(sy, 0), f32x4_extract_lane(light, 0))
         plot(pixels, width, height, f32x4_extract_lane(sx, 1), f32x4_extract_lane(sy, 1), f32x4_extract_lane(light, 1))
         plot(pixels, width, height, f32x4_extract_lane(sx, 2), f32x4_extract_lane(sy, 2), f32x4_extract_lane(light, 2))
