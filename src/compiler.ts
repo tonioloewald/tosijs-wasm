@@ -1055,6 +1055,38 @@ function compileIf(node: acorn.IfStatement, ctx: CompileContext): number[] {
   return code
 }
 
+/** Whether a condition compiles to exactly 0 or 1. A number doesn't: 1 & 2 is 0, but `1 && 2` is true. */
+const isYesOrNo = (node: acorn.Expression): boolean =>
+  node.type === 'LogicalExpression'
+    ? isYesOrNo(node.left) && isYesOrNo(node.right)
+    : node.type === 'BinaryExpression' && COMPARISONS.includes(node.operator)
+
+/**
+ * Whether the right of `&&` or `||` may be worked out even where JavaScript would skip it: it reads no
+ * array, calls nothing, changes nothing and can't fail. Then the two sides are combined without a branch,
+ * which the processor can't guess wrong. The starfield's `plot`, which asks whether a star is in the
+ * picture, takes a sixth less time for it (board #6045). A nested `if` stays a branch, for a kernel whose
+ * test nearly always goes one way.
+ */
+const isCheap = (node: acorn.Node): boolean => {
+  const n = node as any
+  switch (n.type) {
+    case 'Identifier':
+    case 'Literal':
+      return true
+    case 'BinaryExpression':
+      return (
+        ['+', '-', '*', ...COMPARISONS].includes(n.operator) &&
+        isCheap(n.left) &&
+        isCheap(n.right)
+      )
+    case 'LogicalExpression':
+      return isCheap(n.left) && isCheap(n.right)
+    default:
+      return false
+  }
+}
+
 /** An expression as a condition: 1 where JavaScript would take it as true, 0 where not. */
 function compileCondition(
   node: acorn.Expression,
@@ -1066,6 +1098,12 @@ function compileCondition(
   ) {
     const left = compileCondition(node.left, ctx)
     const right = compileCondition(node.right, ctx)
+    if (isYesOrNo(node.left) && isYesOrNo(node.right) && isCheap(node.right))
+      return [
+        ...left,
+        ...right,
+        node.operator === '&&' ? Op.i32_and : Op.i32_or,
+      ]
     const [yes, no] =
       node.operator === '&&'
         ? [right, [Op.i32_const, 0]]

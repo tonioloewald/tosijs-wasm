@@ -25,6 +25,8 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
 - **A part of a `buffer` is refused.** Pass the buffer, and where to start as a number.
 - **New:** `while`, `do while`, `break`, `continue`, `&&`, `||`, `? :`, any number as a condition, `f64x2_*`,
   `f32x4_abs`, `floor`, `ceil`, `trunc` and `any_true`, and results that are `i32` or `f32`.
+- **`&&` and `||` between cheap tests don't branch.** A test that reads no array and calls nothing is worked
+  out at once with the one before it. The starfield's frame takes a sixth less time (Chrome, M5 Max).
 - **`xs[i] /= 2` divides.** It added. `xs[i] *= 0.5` in an array of whole numbers gave 0.
 - **`Math.min` and `Math.max` look at every argument**, not the last two.
 - **`xs[i] = value` works out `i` first**, as JavaScript does.

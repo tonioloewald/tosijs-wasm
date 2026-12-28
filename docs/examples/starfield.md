@@ -97,7 +97,7 @@ const { fly, space } = await load([
         pixels[at + width + 1] = colour
       }`,
   },
-])
+], { memory: MOST * 12 + 1920 * 1920 * 4 + 65536 }) // three numbers a star, and the largest picture
 
 // The same in JavaScript, one star at a time, and in one function so that nothing is in its way.
 function flyJS(xs, ys, zs, n, dx, dy, dz, pixels, width, height) {

@@ -3,6 +3,7 @@
  * arguments, and the results and the arrays must be the same to the last bit.
  */
 import { describe, expect, it } from 'bun:test'
+import { compileKernels } from './compiler'
 import { asJavaScript, kernelsIn, load, refusal } from './kernels.probe'
 
 const F = (xs: number[]) => new Float64Array(xs)
@@ -46,6 +47,38 @@ describe('choosing', () => {
       [F([0, 0]), 1],
       [F([0, 0]), 0]
     )
+  })
+
+  it('cheap tests are combined without a branch, and mean the same', async () => {
+    const whole = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].map((b) => [a, b]))
+    // whole numbers that are not 0 or 1: 1 & 2 is 0, and `1 && 2` is true
+    await same('a: i32, b: i32', 'return (a && b) ? 1 : 0', ...whole)
+    await same(
+      'a: i32, b: i32',
+      `if (a && b) { return 1 }
+  if (a > 1 && b) { return 2 }
+  if (a && b > 1) { return 3 }
+  if (a > 1 || (b > 1 && a < b)) { return 4 }
+  return 5`,
+      ...whole
+    )
+    // past the end of an array, the first test is what keeps the second from reading
+    await same(
+      'xs: Float64Array, i: i32, n: i32',
+      'if (i < n && xs[i * 100000000] > 0) { return 1 }\n  return 0',
+      [F([1]), 0, 1],
+      [F([1]), 7, 1]
+    )
+
+    const ends = (test: string) => {
+      const text = `wasm function f(a: f64, xs: Float64Array): f64 { if (${test}) { return 1 }
+  return 0 }`
+      const bytes = compileKernels(kernelsIn(text)).bytes
+      // f64.lt then i32.or
+      return bytes.some((b, i) => b === 0x63 && bytes[i + 1] === 0x72)
+    }
+    expect(ends('a > 3 || a < 1')).toBe(true)
+    expect(ends('a > 3 || xs[0] < 1')).toBe(false)
   })
 
   it('and as a value: the last one looked at', async () => {
