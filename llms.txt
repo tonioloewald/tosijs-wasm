@@ -1,0 +1,11 @@
+# tosijs-wasm
+
+> WebAssembly kernels beside your TypeScript, with SIMD and no toolchain. Not released yet.
+
+- [README](README.md): what it is for, what works today
+- [docs/kernels.md](docs/kernels.md): what a kernel may contain, what its numbers mean, the module that is written, the limits
+- [CHANGELOG](CHANGELOG.md): what differs from tjs-lang's kernels
+
+## Entries
+
+- `tosijs-wasm`: `compileKernels` (kernels to bytes), `writeModule` (kernels to the text of a `.ts` module), `ARRAY_TYPES`, `KernelError` (src/index.ts is the list)

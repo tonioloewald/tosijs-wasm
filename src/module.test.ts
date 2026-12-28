@@ -1,0 +1,301 @@
+/**
+ * The module that is written for a set of kernels: what it does with arrays, what it does where there is
+ * no WebAssembly, and that it is TypeScript a strict project can commit.
+ */
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { ARRAY_TYPES } from './compiler'
+import { writeModule } from './module'
+import { corpus, kernelsIn, load } from './kernels.probe'
+
+const DOUBLE = `wasm function double(xs: Float32Array, n: i32): f64 {
+  for (let i = 0; i < n; i++) { xs[i] = xs[i] * 2.0 }
+  return 0.0
+}`
+
+describe('arrays', () => {
+  it('one made by buffer is passed as it is; any other is copied in and out', async () => {
+    const { double, buffer } = await load(DOUBLE)
+    const inside = buffer(Float32Array, 2)
+    inside.set([1, 2])
+    double(inside, 2)
+    expect([...inside]).toEqual([2, 4])
+    const outside = new Float32Array([3, 4])
+    double(outside, 2)
+    expect([...outside]).toEqual([6, 8])
+  })
+
+  it('and one made by buffer really isn’t copied: a kernel sees one array under two names', async () => {
+    const m =
+      await load(`wasm function f(to: Float32Array, from: Float32Array): f64 { to[0] = 7.0
+  return from[0] }`)
+    const inside = m.buffer(Float32Array, 1)
+    expect(m.f(inside, inside)).toBe(7)
+    const outside = new Float32Array(1)
+    expect(m.f(outside, outside)).toBe(0) // two copies
+  })
+
+  it('a plain array, or one of another kind, is converted, and nothing else is touched', async () => {
+    const { double, buffer } = await load(DOUBLE)
+    const other = buffer(Float32Array, 2)
+    other.set([5, 6])
+    const plain = [1, 2]
+    double(plain, 2)
+    expect(plain).toEqual([2, 4])
+    // these ints are the bits of 1.0, so reading them as floats would show
+    const ints = new Int32Array([1065353216, 4])
+    double(ints, 2)
+    expect([...ints]).toEqual([2130706432, 8])
+    expect([...other]).toEqual([5, 6])
+  })
+
+  it('anything else is refused, naming the kernel and the parameter', async () => {
+    const { double } = await load(DOUBLE)
+    expect(() => double(null, 2)).toThrow(
+      "'double' expects a Float32Array for 'xs', got null"
+    )
+    expect(() => double(7, 2)).toThrow('got number')
+  })
+
+  for (const type of ARRAY_TYPES)
+    it(`${type}: read, written, in place and copied`, async () => {
+      const m =
+        await load(`wasm function move(from: ${type}, to: ${type}, n: i32): f64 {
+  let sum = 0.0
+  for (let i = 0; i < n; i++) { sum = sum + from[i]
+    to[i] = from[i] }
+  return sum
+}`)
+      const Type = (globalThis as any)[type]
+      const values = type.startsWith('Uint') ? [0, 9, 200] : [0, 9, -100]
+      const from = m.buffer(Type, 3)
+      from.set(values)
+      const to = m.buffer(Type, 3)
+      const sum = values[1] + values[2]
+      expect(m.move(from, to, 3)).toBe(sum)
+      expect([...to]).toEqual(values)
+      const copied = new Type(3)
+      expect(m.move(new Type(values), copied, 3)).toBe(sum)
+      expect([...copied]).toEqual(values)
+    })
+
+  it('one the kernel never reads', async () => {
+    const m = await load(
+      'wasm function f(xs: Float32Array): f64 { return 42.0 }'
+    )
+    expect(m.f(new Float32Array(4))).toBe(42)
+  })
+
+  it('a whole number stored in floats, and a fraction stored in whole numbers', async () => {
+    const m =
+      await load(`wasm function fill(xs: Float32Array, n: i32): f64 { for (let i = 0; i < n; i++) { let v = i * 2
+  xs[i] = v }
+  return 0.0 }
+wasm function cut(from: Float32Array, to: Int32Array, n: i32): f64 { for (let i = 0; i < n; i++) { to[i] = from[i] }
+  return 0.0 }`)
+    const xs = new Float32Array(4)
+    m.fill(xs, 4)
+    expect([...xs]).toEqual([0, 2, 4, 6])
+    const to = new Int32Array(2)
+    m.cut(new Float32Array([2.75, -1.5]), to, 2)
+    expect([...to]).toEqual([2, -1])
+  })
+
+  it('when the 64 MB is used up, it says so', async () => {
+    const { double, buffer } = await load(DOUBLE)
+    buffer(Float32Array, 15 * 1024 * 1024)
+    expect(() => buffer(Float32Array, 2 * 1024 * 1024)).toThrow(
+      /no room for 8388608 bytes: 4194304 of 67108864 are left/
+    )
+    expect(() => double(new Float32Array(2 * 1024 * 1024), 1)).toThrow(
+      /'double' has no room to copy 'xs' in/
+    )
+    // and what still fits still works
+    const small = new Float32Array([1])
+    double(small, 1)
+    expect(small[0]).toBe(2)
+  })
+})
+
+it('two modules may each have a kernel of the same name', async () => {
+  const a = await load('wasm function f(x: f64): f64 { return x + 1.0 }')
+  const b = await load('wasm function f(x: f64): f64 { return x * 100.0 }')
+  expect([a.f(2), b.f(2), a.f(2)]).toEqual([3, 200, 3])
+})
+
+describe('where WebAssembly does not work', () => {
+  const real = globalThis.WebAssembly
+  afterEach(() => {
+    globalThis.WebAssembly = real
+  })
+  const NO = 'no WebAssembly compiler available'
+  function boom(): never {
+    throw new Error(NO)
+  }
+
+  it('none at all: it loads, buffer makes ordinary arrays, a call says why', async () => {
+    ;(globalThis as any).WebAssembly = undefined
+    const m = await load(DOUBLE)
+    const xs = m.buffer(Float32Array, 2)
+    xs[0] = 1.5
+    expect(xs[0]).toBe(1.5)
+    await expect(m.ready).rejects.toThrow()
+    expect(() => m.double(xs, 2)).toThrow(/'double' can't run here/)
+  })
+
+  for (const [how, instantiate] of [
+    ['throws from both', boom],
+    ['rejects', () => Promise.reject(new Error(NO))],
+  ] as const)
+    it(`an engine with no compiler to spare: ${how}`, async () => {
+      globalThis.WebAssembly = {
+        Memory: real.Memory,
+        Module: boom,
+        Instance: boom,
+        instantiate,
+      } as any
+      const m = await load(DOUBLE)
+      await expect(m.ready).rejects.toThrow(NO)
+      expect(() => m.double([1], 1)).toThrow(
+        `'double' can't run here: Error: ${NO}`
+      )
+    })
+
+  it('a page that may only compile without blocking: it is ready later', async () => {
+    let go = () => {}
+    const wait = new Promise<void>((done) => (go = done))
+    globalThis.WebAssembly = {
+      Memory: real.Memory,
+      Module: boom,
+      Instance: boom,
+      instantiate: async (bytes: any, imports: any) => {
+        await wait
+        return real.instantiate(bytes, imports)
+      },
+    } as any
+    const { double, ready } = await load(DOUBLE)
+    const xs = new Float32Array([1])
+    expect(() => double(xs, 1)).toThrow("'double' isn't ready: await `ready`")
+    go()
+    await ready
+    double(xs, 1)
+    expect(xs[0]).toBe(2)
+  })
+})
+
+describe('the text it writes', () => {
+  it('names every kernel that does not compile', () => {
+    expect(() =>
+      writeModule(
+        kernelsIn(`wasm function a(x: f64): f64 { return x % 2.0 }
+wasm function b(x: f64): f64 { return x }
+wasm function c(x: f64): f64 { return Math.sin(x) }`)
+      )
+    ).toThrow(/^`a` did not compile: .*\n`c` did not compile: .*$/)
+  })
+
+  it('refuses a name it uses itself, or one used twice', () => {
+    const named = (name: string) => ({
+      id: name,
+      name,
+      params: ['x: f64'],
+      returnType: 'f64',
+      body: 'return x',
+    })
+    expect(() => writeModule([named('buffer')])).toThrow(/`buffer`/)
+    expect(() => writeModule([named('f'), named('f')])).toThrow(/`f`/)
+    expect(() => writeModule([])).toThrow('there are no kernels')
+  })
+
+  // The library this is for emits with tsc, file by file, and commits what was written.
+  it('passes tsc at its strictest, and what tsc emits runs in Node', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-tsc-'))
+    try {
+      const VOID = `wasm function clear(xs: Float32Array, n: i32) {
+  for (let i = 0; i < n; i++) { xs[i] = 0.0 }
+}`
+      writeFileSync(
+        join(dir, 'arrays.ts'),
+        writeModule(kernelsIn(corpus('linalg') + VOID))
+      )
+      writeFileSync(
+        join(dir, 'numbers.ts'),
+        writeModule(
+          kernelsIn('wasm function twice(x: f64): f64 { return x * 2.0 }')
+        )
+      )
+      writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
+      writeFileSync(
+        join(dir, 'use.ts'),
+        `import { buffer, clear, dot, ready } from './arrays.js'
+import { twice } from './numbers.js'
+await ready
+const a: Float32Array = buffer(Float32Array, 4)
+a.set([1, 2, 3, 4])
+const n: number = dot(a, new Float32Array([1, 1, 1, 1]), 4)
+clear(a, 2)
+console.log(n, twice(21), [...a].join(' '))
+`
+      )
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            noUnusedLocals: true,
+            noUnusedParameters: true,
+            noImplicitReturns: true,
+            exactOptionalPropertyTypes: true,
+            noUncheckedIndexedAccess: true,
+            verbatimModuleSyntax: true,
+            isolatedModules: true,
+            isolatedDeclarations: true,
+            erasableSyntaxOnly: true,
+            declaration: true,
+            target: 'es2022',
+            module: 'nodenext',
+            lib: ['es2022', 'dom'],
+            types: [],
+            outDir: 'out',
+          },
+          files: ['use.ts'],
+        })
+      )
+      const tsc = Bun.spawnSync(
+        [join(import.meta.dir, '../node_modules/.bin/tsc'), '-p', '.'],
+        { cwd: dir }
+      )
+      expect(tsc.stdout.toString()).toBe('')
+      const node = Bun.spawnSync(['node', 'out/use.js'], { cwd: dir })
+      expect(node.stderr.toString()).toBe('')
+      expect(node.stdout.toString().trim()).toBe('10 42 0 0 3 4')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('a failure nobody waits for does not end a Node process', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-node-'))
+    try {
+      const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(
+        writeModule(kernelsIn(DOUBLE))
+      )
+      writeFileSync(join(dir, 'k.mjs'), js)
+      writeFileSync(
+        join(dir, 'use.mjs'),
+        `globalThis.WebAssembly = undefined
+const { double } = await import('./k.mjs')
+await new Promise((r) => setTimeout(r, 50))
+try { double([1], 1) } catch (e) { console.log(e.message) }
+`
+      )
+      const node = Bun.spawnSync(['node', 'use.mjs'], { cwd: dir })
+      expect(node.stdout.toString()).toMatch(/^'double' can't run here/)
+      expect(node.exitCode).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

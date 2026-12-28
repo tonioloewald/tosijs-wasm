@@ -1,0 +1,96 @@
+/**
+ * For the tests: ways to run kernels.
+ *
+ * `kernelsIn` reads `wasm function name(params): type { body }`, the way tjs-lang and tosijs-3d write a
+ * kernel, so that their real ones can be run here as they are. It is not how this package will take
+ * kernels, and it isn't shipped.
+ */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { compileKernels, type Kernel } from './compiler'
+import { writeModule } from './module'
+
+const closing = (text: string, from: number, open: string, close: string) => {
+  for (let i = from, depth = 1; i < text.length; i++) {
+    if (text[i] === open) depth++
+    else if (text[i] === close && --depth === 0) return i
+  }
+  throw new Error(`no ${close} for the ${open} before ${from}`)
+}
+
+/** The `wasm function`s of a text. Its comments may not hold a brace. */
+export function kernelsIn(text: string): Kernel[] {
+  const kernels: Kernel[] = []
+  for (const m of text.matchAll(
+    /^(?:export\s+)?wasm\s+function\s+(\w+)\s*\(/gm
+  )) {
+    const start = m.index! + m[0].length
+    const end = closing(text, start, '(', ')')
+    const head = /^\s*(?::\s*(\w+)\s*)?\{/.exec(text.slice(end + 1))
+    if (!head) throw new Error(`no body for ${m[1]}`)
+    const from = end + 1 + head[0].length
+    kernels.push({
+      id: m[1],
+      name: m[1],
+      params: text
+        .slice(start, end)
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean),
+      returnType: head[1],
+      body: text.slice(from, closing(text, from, '{', '}')),
+    })
+  }
+  if (kernels.length === 0) throw new Error('no kernels in the text')
+  return kernels
+}
+
+export const corpus = (name: string): string =>
+  readFileSync(join(import.meta.dir, 'corpus', `${name}.kernels`), 'utf8')
+
+/** The module `writeModule` writes for a text's kernels, loaded. A new instance on every call. */
+export async function load(kernels: string | Kernel[]): Promise<any> {
+  const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-'))
+  try {
+    const file = join(dir, 'kernels.wasm.ts')
+    writeFileSync(
+      file,
+      writeModule(typeof kernels === 'string' ? kernelsIn(kernels) : kernels)
+    )
+    return await import(file)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Why a text's kernels don't compile. */
+export const refusal = (text: string): string => {
+  const failed = compileKernels(kernelsIn(text)).results.filter(
+    (r) => !r.success
+  )
+  if (failed.length === 0) throw new Error('every kernel compiled')
+  return failed.map((r) => r.error).join('\n')
+}
+
+/** A kernel's body run as the JavaScript it also is: what it must agree with. */
+export const asJavaScript = (text: string): ((...args: any[]) => any) => {
+  const [{ params, body }] = kernelsIn(text)
+  return new Function(...params.map((p) => p.split(':')[0].trim()), body) as any
+}
+
+/** One kernel, loaded: what most of the compiler's tests call. */
+export async function alone(kernel: Kernel): Promise<{
+  fn: (...args: any[]) => any
+  success: boolean
+  error?: string
+}> {
+  try {
+    // most of them say nothing about returning, so ask the body
+    const returnType = /\breturn\b/.test(kernel.body) ? 'f64' : undefined
+    const { it } = await load([{ returnType, ...kernel, name: 'it' }])
+    return { fn: it, success: true }
+  } catch (e: any) {
+    return { fn: () => NaN, success: false, error: e.message }
+  }
+}

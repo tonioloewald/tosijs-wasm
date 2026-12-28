@@ -1,0 +1,62 @@
+{
+  "name": "tosijs-wasm",
+  "version": "0.1.0-rc.0",
+  "description": "WebAssembly kernels beside your TypeScript, with SIMD and no toolchain.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "bun": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tonioloewald/tosijs-wasm.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tonioloewald/tosijs-wasm/issues"
+  },
+  "keywords": [
+    "webassembly",
+    "wasm",
+    "simd",
+    "typescript",
+    "typed-arrays",
+    "performance"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "build": "bun scripts/build.ts",
+    "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "dependencies": {
+    "acorn": "^8.15.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "esbuild": "^0.25.0",
+    "prettier": "^2.8.8",
+    "typescript": "^5.9.0"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/corpus",
+    "!src/**/*.test.ts",
+    "!src/**/*.probe.ts",
+    "docs",
+    "CHANGELOG.md",
+    "llms.txt",
+    "LICENSE-CONTENT"
+  ]
+}
