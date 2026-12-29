@@ -29,7 +29,7 @@ points at a time (headless Chrome, on an M-series Mac, December 2026):
 | better JavaScript | 19 ms |
 | a kernel | 3.1 ms |
 
-Better JavaScript was the bigger step, so try that first.
+Better JavaScript saved 90 of the 109 ms, so try that first.
 
 ## How to use it
 

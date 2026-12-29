@@ -176,7 +176,7 @@ wrong numbers.
 
 **`i32` is WebAssembly's integer**, which is the point of it (hashes, packed colours, random numbers):
 
-| | in a kernel | in JavaScript |
+| what you write | in a kernel | in JavaScript |
 | --- | --- | --- |
 | `n + n`, where `n` is 2000000000 | `-294967296` | `4000000000` |
 | `-7 % 2` | `-1` | `-1` |
