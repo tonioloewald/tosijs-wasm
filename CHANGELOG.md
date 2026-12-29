@@ -15,9 +15,11 @@ Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, s
   write there.
 - **`Infinity` and `NaN`**, also in a constant of the file.
 - **`%` and the bitwise operators take any number that can only be whole**: `Math.min(4, n) % 3`. They wanted an
-  `i32`, though the guide said otherwise. One past 32 bits throws.
+  `i32`, though the guide said otherwise. One past 32 bits throws. With an `f64` among them the result is an `f64`, so
+  what comes after doesn't wrap.
 - **A kernel can be called `start`, `release`, `memory` and so on.** The module's own names start with a `$` now.
   **BREAKING:** so an exported constant can't start with one.
+- **`writeModule` refuses a parameter whose name isn't one.** Code in it ended up in the module, and ran.
 - **`xs.length` says what to write instead**, and the guide has a loop by fours for any length.
 
 ## [0.1.0] - 2026-12-29

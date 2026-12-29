@@ -36,8 +36,10 @@ const MOST = 2 ** 31
 /** The text of the `.ts` module for these kernels, each of which needs a `name`. */
 export function writeModule(
   kernels: Kernel[],
-  { memory = 64 * 1024 * 1024, constants = {}, from }: ModuleOptions = {}
+  { memory = 64 * 1024 * 1024, constants = {}, from: file }: ModuleOptions = {}
 ): string {
+  // it goes in a comment of one line
+  const from = file?.replace(/[\r\n\u2028\u2029]+/g, ' ')
   const wrong = (why: string) =>
     new KernelError(from === undefined ? why : `${from}: ${why}`)
   if (kernels.length === 0) throw wrong('there are no kernels')
@@ -89,6 +91,9 @@ export function writeModule(
       if (internal) return []
       const typed = params.map((p) => {
         const [param, type = 'f64'] = p.split(':').map((s) => s.trim())
+        // it is written into the module, where `[a = run()]` would run
+        if (!/^[A-Za-z_$][\w$]*$/.test(param))
+          throw wrong(`\`${name}\` can't have a parameter called \`${param}\``)
         if (param.startsWith('$'))
           throw wrong(
             `\`${name}\` has a parameter \`${param}\`: a name can't start with a $`

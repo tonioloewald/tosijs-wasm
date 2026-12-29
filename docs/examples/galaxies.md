@@ -4,7 +4,7 @@
 
 Two galaxies meet. Every star pulls on every other one, as in life, so 6,000 stars are 36 million pulls on each
 frame. It starts with as many as your
-device can take. Drag to look from another side.
+device can take, up to 10,000. Drag to look from another side.
 
 ```html
 <div class="bar">

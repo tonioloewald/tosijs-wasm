@@ -872,12 +872,69 @@ describe('what agents copied from JavaScript (board #6116, #6117)', () => {
       await same('n: i32, k: i32', body, ...pairs)
     await same(
       'x: f64',
-      'return (Math.floor(x) % 7) + (Math.trunc(x) & 255) + 0.0',
+      'return (Math.floor(x) % 7) + (Math.trunc(x) & 255)',
       [0.5],
       [-7.5],
       [1e9 + 0.5],
       [-14]
     )
+  })
+
+  it('gives an f64 when it is given one, so what comes after doesn\u2019t wrap', async () => {
+    const xs = [[50000000.5], [65535.2], [-14], [-7.5], [2 ** 31 - 1], [0.5]]
+    for (const op of ['%', '&', '|', '^', '<<', '>>', '>>>']) {
+      const right = op === '%' ? '86400000' : op.length > 1 ? '3' : '65535'
+      for (const body of [
+        `return (Math.floor(x) ${op} ${right}) * 100000`,
+        `const t = Math.floor(x) ${op} ${right}\n  return t * 100000`,
+        `let t = Math.floor(x)\n  t ${op}= ${right}\n  return t * 100000`,
+        `return (1000000007 ${op} (Math.floor(x) * 0 + 7)) * 100000`,
+        `return ((Math.floor(x) ${op} ${right}) | 0) * 100000`,
+      ])
+        await same('x: f64', body, ...xs)
+      await same(
+        'ks: Int32Array, x: f64',
+        `return (ks[0] ${op}= Math.floor(x) * 0 + 7) * 100000`,
+        [I32([1000000007]), 1.5],
+        [I32([14]), 1.5]
+      )
+    }
+    await same('x: f64', 'return ~Math.floor(x) * 100000', ...xs)
+    await same(
+      'x: f64',
+      'return ((Math.floor(x) >>> 1) & 65535) * 100000',
+      ...xs
+    )
+    // a remainder has the sign of what was divided, also when it is 0
+    await same('x: f64', 'return Math.floor(x) % 7', [-14], [14], [-0], [-15.5])
+    await same(
+      'ks: Int32Array, x: f64',
+      'return ks[0] %= Math.floor(x)',
+      [I32([-14]), 7.5],
+      [I32([14]), 7.5]
+    )
+    // and it is still whole: an index, or what another of them takes
+    await same(
+      'ks: Int32Array, x: f64',
+      'let n = 0\n  n = (ks[1] = Math.floor(x) % 4) ^ (ks[0] %= Math.floor(x))\n  return n',
+      [I32([9, 0]), 6.5]
+    )
+    await same(
+      'xs: Float64Array, x: f64',
+      'const at = Math.floor(x) % 4\n  return xs[at] + xs[(at ^ 1) & 3]',
+      [new Float64Array([1, 20, 300, 4000]), 6.5]
+    )
+  })
+
+  it('an i32 stays one, so a hash still wraps', async () => {
+    const { f } = await load(
+      'wasm function f(h: i32, n: i32): i32 { return (h ^ (h >>> n)) * 16777619 }'
+    )
+    for (const [h, n] of [
+      [2147483647, 3],
+      [-5, 0],
+    ])
+      expect(f(h, n)).toBe(Math.imul(h ^ (h >>> n), 16777619))
   })
 
   it('one past 32 bits throws, and arithmetic on it doesn\u2019t start to wrap', async () => {

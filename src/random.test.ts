@@ -53,8 +53,26 @@ function float(s: Scope, deep: number): string {
     () => `(${whole(s, deep - 1)} / ${one(['2', '3', '8.0'])} + 0.0)`,
     () => `((${whole(s, deep - 1)} >>> ${shift(s)}) + 0.0)`,
     () => `half(${f()})`,
+    () => `(${bits(s, deep - 1)} * 100003)`,
+    () => `(${bits(s, deep - 1)} * 100003)`,
     () => `(${one(s.floats)}${one(['++', '--'])})`,
     () => `(${one(['++', '--'])}${one(s.floats)})`,
+  ])()
+}
+
+/** `%` or a bitwise operator on an f64 that is whole: JavaScript's number, which doesn't wrap.
+ * Adding makes a -0 a 0: no i32 is -0. */
+function bits(s: Scope, deep: number): string {
+  const w = () => whole(s, deep)
+  const d = () =>
+    one([() => `(${w()} + 0.0)`, () => `Math.floor(${w()} + 0.5)`])()
+  const op = one(['|', '&', '^', '<<', '>>', '>>>'])
+  return one([
+    () => `(${d()} % ${2 + below(98)})`,
+    () => `((${w()} + 0.0) % ${2 + below(98)}.0)`,
+    () => `(${d()} ${op} ${one([w, d])()})`,
+    () => `(${w()} ${op} ${d()})`,
+    () => `~${d()}`,
   ])()
 }
 

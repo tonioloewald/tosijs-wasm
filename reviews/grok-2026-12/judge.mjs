@@ -1,3 +1,4 @@
+// It RUNS what the models wrote, as you and with your environment: read the answers first, or use a sandbox.
 // bun judge.mjs <answers dir>: each answer is <tool>-<task>-<model>-<n>/ with kernel.txt and solution.js
 import {
   readdirSync,

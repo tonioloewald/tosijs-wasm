@@ -1413,14 +1413,17 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
       return declared !== undefined && !ctx.fractional.has(declared)
     }
     case 'BinaryExpression':
+      if (node.operator === '>>>') return fitsShifted(node.right, ctx)
       return (
-        ['+', '-', '*'].includes(node.operator) &&
-        whole(node.left) &&
-        whole(node.right)
+        WHOLE_ONLY.includes(node.operator) ||
+        (['+', '-', '*'].includes(node.operator) &&
+          whole(node.left) &&
+          whole(node.right))
       )
     case 'UnaryExpression':
       // the least i32 is written as the negative of a number that isn't one
       return (
+        node.operator === '~' ||
         whole(node.argument) ||
         (node.operator === '-' &&
           node.argument.type === 'Literal' &&
@@ -1428,8 +1431,18 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
       )
     case 'UpdateExpression':
       return whole(node.argument)
-    case 'AssignmentExpression':
-      return node.left.type === 'Identifier' && whole(node.left)
+    case 'AssignmentExpression': {
+      if (node.left.type === 'Identifier') return whole(node.left)
+      // of an element: what was put in it, before it is made to fit
+      const operator = node.operator.slice(0, -1)
+      if (operator === '>>>') return fitsShifted(node.right, ctx)
+      return (
+        WHOLE_ONLY.includes(operator) ||
+        (['', '+', '-', '*'].includes(operator) &&
+          whole(node.right) &&
+          (operator === '' || whole(node.left)))
+      )
+    }
     case 'ConditionalExpression':
       return whole(node.consequent) && whole(node.alternate)
     case 'LogicalExpression':
@@ -1517,9 +1530,28 @@ function typeOf(
   right: acorn.Expression,
   ctx: CompileContext
 ): WasmValueType {
-  if (operator === '>>>') return fitsShifted(right, ctx) ? 'i32' : 'f64'
+  if (WHOLE_ONLY.includes(operator))
+    return isDouble(left, ctx) ||
+      isDouble(right, ctx) ||
+      (operator === '>>>' && !fitsShifted(right, ctx))
+      ? 'f64'
+      : 'i32'
   return resultOf(operator, inferExprType(left, ctx), inferExprType(right, ctx))
 }
+
+/**
+ * Whether an operand of `%` or a bitwise operator makes the result an f64. An f64 does, or
+ * `(Math.floor(x) % 86400000) * 1000` would wrap. Not what `>>>` gives of two i32s, which is an f64
+ * only to hold 32 bits: `h ^ (h >>> n)` stays an i32.
+ */
+const isDouble = (node: acorn.Expression, ctx: CompileContext): boolean =>
+  inferExprType(node, ctx) === 'f64' &&
+  !(
+    node.type === 'BinaryExpression' &&
+    node.operator === '>>>' &&
+    !isDouble(node.left as acorn.Expression, ctx) &&
+    !isDouble(node.right, ctx)
+  )
 
 /** Whether a number is written as a whole one: `4` and `0xfe`, but not `4.0` or `1E3`. */
 export const writtenWhole = (raw: string): boolean =>
@@ -1615,7 +1647,9 @@ function inferExprType(
     case 'UnaryExpression': {
       const unary = node as acorn.UnaryExpression
       // true or false, or 32 bits
-      if (unary.operator === '!' || unary.operator === '~') return 'i32'
+      if (unary.operator === '!') return 'i32'
+      if (unary.operator === '~')
+        return isDouble(unary.argument, ctx) ? 'f64' : 'i32'
       if (isMinusZero(node)) return 'f64'
       // For negation and bitwise not, result type matches argument type
       return inferExprType(unary.argument as acorn.Expression, ctx)
@@ -1846,10 +1880,13 @@ function compileBinaryExpr(
     ctx.errors.push(why)
     return []
   }
-  const code = operate(operator, l.code, l.type, r.code, r.type, ctx)
-  return operator === '>>>' && inferExprType(node, ctx) === 'f64'
-    ? [...code, Op.f64_convert_i32_u]
-    : code
+  if (!WHOLE_ONLY.includes(operator) || inferExprType(node, ctx) !== 'f64')
+    return operate(operator, l.code, l.type, r.code, r.type, ctx)
+  const [kept, again] = keepSign(operator, l.code, ctx)
+  return [
+    ...operate(operator, kept, l.type, r.code, r.type, ctx),
+    ...asDouble(operator, again),
+  ]
 }
 
 /**
@@ -1870,6 +1907,38 @@ function operand(
     ? { type: 'i32', code: [...given.code, Op.i32_trunc_f64_s] }
     : given
 }
+
+/**
+ * What `%` divides, kept so that its sign can be given to the remainder: `-14 % 7` is `-0`. The code
+ * for the i32, and the code that gives it again as an f64.
+ */
+function keepSign(
+  operator: string,
+  code: number[],
+  ctx: CompileContext
+): [number[], number[]] {
+  if (operator !== '%') return [code, []]
+  // before it was made an i32, when it was an f64: that has a -0 too
+  const double = code.at(-1) === Op.i32_trunc_f64_s
+  const at = ownLocal(ctx, double ? 'f64' : 'i32')
+  return double
+    ? [
+        [...code.slice(0, -1), Op.local_tee, ...at, Op.i32_trunc_f64_s],
+        [Op.local_get, ...at],
+      ]
+    : [
+        [...code, Op.local_tee, ...at],
+        [Op.local_get, ...at, Op.f64_convert_i32_s],
+      ]
+}
+
+/** The i32 that `%` or a bitwise operator gave, as the f64 JavaScript has. */
+const asDouble = (operator: string, divided: number[]): number[] =>
+  operator === '>>>'
+    ? [Op.f64_convert_i32_u]
+    : operator === '%'
+    ? [Op.f64_convert_i32_s, ...divided, Op.f64_copysign]
+    : [Op.f64_convert_i32_s]
 
 /**
  * An operand of a bitwise operator. That takes the 32 bits of a number, so what `>>>` gives is as good
@@ -2021,7 +2090,13 @@ function compileUnaryExpr(
         )
         return []
       }
-      return [...arg, Op.i32_const, ...encodeSLEB128(-1), Op.i32_xor]
+      return [
+        ...arg,
+        Op.i32_const,
+        ...encodeSLEB128(-1),
+        Op.i32_xor,
+        ...(isDouble(node.argument, ctx) ? [Op.f64_convert_i32_s] : []),
+      ]
 
     default:
       ctx.errors.push(`Unsupported unary operator: ${node.operator}`)
@@ -2259,9 +2334,13 @@ function compileArrayStore(
     const at = ownLocal(ctx, 'i32')
     start.push(Op.local_tee, ...at)
     const old = [Op.local_get, ...at, info.loadOp, 0, 0]
-    code = operate(operator, old, info.elementType, code, type, ctx)
+    const wide =
+      WHOLE_ONLY.includes(operator) &&
+      typeOf(operator, target, value, ctx) === 'f64'
+    const [kept, again] = wide ? keepSign(operator, old, ctx) : [old, []]
+    code = operate(operator, kept, info.elementType, code, type, ctx)
+    if (wide) code.push(...asDouble(operator, again))
     type = typeOf(operator, target, value, ctx)
-    if (operator === '>>>' && type === 'f64') code.push(Op.f64_convert_i32_u)
   }
   const stored = ownLocal(ctx, type)
   return [

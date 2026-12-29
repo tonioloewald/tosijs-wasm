@@ -208,6 +208,13 @@ wasm function c(x: f64): f64 { return Math.sin(x) }`)
     expect(() => writeModule([named('buffer')])).toThrow(/`buffer`/)
     expect(() => writeModule([named('f'), named('f')])).toThrow(/`f`/)
     expect(() => writeModule([])).toThrow('there are no kernels')
+    // names from a program go into the module's text; the compiler refuses most of these itself
+    for (const param of ['[a = globalThis.X = 1]', 'a = run()', 'a b', '1a'])
+      expect(() =>
+        writeModule([{ id: 'f', name: 'f', params: [param], body: '' }])
+      ).toThrow(/parameter called|did not compile/)
+    const from = 'a\nglobalThis.X = 1;.kernels.ts'
+    expect(writeModule([named('f')], { from })).not.toMatch(/^globalThis/m)
   })
 
   it('an array whose numbers its kernel can’t hold is refused', async () => {

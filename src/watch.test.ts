@@ -86,13 +86,34 @@ it('stops the command when it is stopped', async () => {
   put('a.kernels.ts', times(2))
   put(
     'serve.ts',
-    `process.on('SIGTERM', () => { console.log('told to stop'); process.exit(0) }); setInterval(() => {}, 1000); console.log('up')`
+    `process.on('SIGTERM', () => { console.log('told to stop'); process.exit(0) }); process.on('SIGINT', () => { console.log('interrupted'); process.exit(3) }); setTimeout(() => {}, 20_000); console.log('up')`
   )
-  const one = start('--watch', '--', 'bun', 'serve.ts')
-  await until(() => one.said.includes('up\n'), 'the command is up')
-  one.process.kill('SIGTERM')
-  expect(await one.process.exited).toBe(0)
-  await until(() => one.said.includes('told to stop'), 'the command was told')
+  const ended = async (signal: NodeJS.Signals) => {
+    const one = start('--watch', '--', 'bun', 'serve.ts')
+    await until(() => one.said.includes('up\n'), 'the command is up')
+    one.process.kill(signal)
+    return `${await one.process.exited} ${one.said}`
+  }
+  // sent to it alone, as a supervisor does; Control-C goes to both
+  const [term, int] = await Promise.all([ended('SIGTERM'), ended('SIGINT')])
+  expect(term).toStartWith('0 ')
+  expect(term).toContain('told to stop')
+  expect(int).toStartWith('3 ')
+  expect(int).toContain('interrupted')
+}, 20_000)
+
+it('says once that its folder is gone, and goes on when it is back', async () => {
+  mkdirSync(join(dir, 'deep'))
+  put('deep/a.kernels.ts', times(2))
+  const one = start('--watch', 'deep')
+  await until(() => one.said.includes('watching'), 'it is watching')
+  rmSync(join(dir, 'deep'), { recursive: true })
+  await until(() => one.said.includes('there is no deep'), 'it says so')
+  await Bun.sleep(900)
+  expect(one.said.split('there is no deep').length).toBe(2)
+  mkdirSync(join(dir, 'deep'))
+  put('deep/a.kernels.ts', times(4))
+  await until(() => module('deep/a.wasm.ts') !== '', 'it goes on')
 }, 20_000)
 
 it('refuses what makes no sense', async () => {

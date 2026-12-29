@@ -5,6 +5,7 @@ const G = import.meta.dir,
   types = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html' }
 const srv = Bun.serve({
   port: 0,
+  hostname: '127.0.0.1',
   fetch(r) {
     const p = new URL(r.url).pathname
     if (p === '/')

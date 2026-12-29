@@ -4,6 +4,7 @@ import { statSync } from 'node:fs'
 import { find, run } from './command.js'
 
 const LOOK = 250 // ms between two looks at the files
+const INTERRUPT = 2000 // ms that a command has to stop by itself
 
 /** Writes each module now, and again whenever its kernels change. The function it gives back stops it. */
 export function watch(
@@ -14,6 +15,7 @@ export function watch(
   const seen = new Map<string, string>()
   let files: string[] = []
   let search = 0 // when to look for new files again
+  let trouble = '' // said once, not at every look
   const look = () => {
     const now = Date.now()
     if (now >= search) {
@@ -42,8 +44,9 @@ export function watch(
   const timer = setInterval(() => {
     try {
       look()
+      trouble = ''
     } catch (e) {
-      say(String(e))
+      if (String(e) !== trouble) say((trouble = String(e)))
     }
   }, LOOK)
   return () => clearInterval(timer)
@@ -59,9 +62,11 @@ export function runBeside(command: string[], cwd: string): Promise<number> {
       shell: process.platform === 'win32',
     })
     const pass = (signal: NodeJS.Signals) => void child.kill(signal)
-    // Control-C reaches the command by itself: only wait for it.
-    const wait = () => {}
-    process.on('SIGINT', wait)
+    // Control-C reaches the command by itself, and one sent only to us doesn't: pass it on if the
+    // command is still there after a while. Twice may stop it before it has cleaned up.
+    process.on('SIGINT', () => {
+      setTimeout(() => child.kill('SIGINT'), INTERRUPT).unref()
+    })
     process.on('SIGTERM', pass)
     process.on('SIGHUP', pass)
     child.on('error', fail)

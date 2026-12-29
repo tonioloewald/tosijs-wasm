@@ -265,7 +265,7 @@ Save a kernel from above as `fib.kernels.ts`, with this as its first line, so th
 `f32x4_*` operations:
 
 ```typescript
-import type { f32, f64, i32 } from 'tosijs-wasm/kernel'
+import type { f64, i32 } from 'tosijs-wasm/kernel' // the types it uses
 ```
 
 Put `tosijs-wasm --watch --` in front of your dev server in `package.json`, whichever that is:

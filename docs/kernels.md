@@ -26,7 +26,8 @@ function square(x: f64): f64 {
 }
 ```
 
-- **Every function is a kernel.** One without `export` can only be called by the others.
+- **Every function is a kernel.** One without `export` can only be called by the others. An exported name can't be
+  `ready`, `space` or `buffer`, which every module has, and nothing exported starts with a `$`.
 - **It says all its types**: each parameter's, and what it returns, `void` included.
 - **`const` at the top is a number** with a name: numbers, arithmetic, the constants above it, and `Math.PI`
   and its like. It means what the number would mean written out, so `4` is an `i32` and `4.0` an `f64`. Say
@@ -199,7 +200,8 @@ numbers too: `let s = 0` with the elements of an `Int32Array` added is an `i32`.
 start with `0.0`.
 
 `%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` work on whole numbers: an `i32`, or anything below that counts as whole. One
-that is past 32 bits throws. `n >>> 0` is never negative, as in
+that is past 32 bits throws. Of `i32`s they give an `i32`. With an `f64` among them they give an `f64`, so
+`Math.floor(x) % 1000 * 1e8` doesn't wrap. `n >>> 0` is never negative, as in
 JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31. So end a hash with
 `return h >>> 0`. Putting `n >>> 0` in `h` makes `h` an `f64`, and the next `h ^= k` is refused: put `(n >>> 0) | 0` in it.
 
@@ -212,7 +214,7 @@ whole numbers are put in it, and an `f64` if a fraction may be. So `let s = 0` w
 counter is still fast. In the same way one that starts with an element of a `Float32Array` is an `f32` until
 an `f64` is put in it. A `let x` with no value is `NaN`.
 
-What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, and `+`, `-`, `*`, `Math.min`, `max` and
+What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, what `%` and the bitwise operators give, and `+`, `-`, `*`, `Math.min`, `max` and
 `abs` of those. `/` never does. If a number made an `i32` turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
 and the kernel throws. So does putting one in an element of an array of whole numbers.
 
