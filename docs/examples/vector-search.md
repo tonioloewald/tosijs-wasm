@@ -5,6 +5,11 @@
 Which row of a table points most nearly the same way as the query? Every search by meaning asks that, and
 spends its time here.
 
+```html
+<button>Measure</button>
+<table></table>
+```
+
 ```js
 import { load } from 'tosijs-wasm/demo'
 
@@ -83,10 +88,8 @@ function searchJS(table, query, rows, width) {
   return best
 }
 
-const button = document.createElement('button')
-button.textContent = 'Measure'
-const results = document.createElement('table')
-preview.append(button, results)
+const button = preview.querySelector('button')
+const results = preview.querySelector('table')
 
 // A column for each table, so that it fits a phone.
 const names = ['Milliseconds', 'JavaScript', 'Kernel, copied', 'Kernel, kept', 'Same row']

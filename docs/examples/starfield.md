@@ -6,13 +6,20 @@ Half a million stars, moved, projected and drawn into the picture on every frame
 It fills the space it has, so try it full screen.
 Switch between the kernel and JavaScript, add stars, and watch the time a frame takes.
 
+```html
+<div class="bar"><button>Use JavaScript</button> <output></output></div>
+<div class="bar">
+  <label>Stars <input name="stars" type="range" min="20000" max="2000000" step="20000" value="500000"> <b></b></label>
+  <label>Speed <input name="speed" type="range" min="0" max="20" step="0.5" value="3"></label>
+</div>
+<div class="sky"><canvas></canvas></div>
+```
+
 ```js
 import { load } from 'tosijs-wasm/demo'
 
 // Change these and run it again.
-const STARS = 500000 // to start with; the slider goes to MOST
-const MOST = 2000000
-const SPEED = 3 // how far a star comes towards you in a frame
+const MOST = 2000000 // stars; the slider in the HTML goes as far
 const STEER = 12 // how hard the pointer steers
 
 // A file of kernels, as it would stand in stars.kernels.ts. Here it is compiled in the page.
@@ -134,12 +141,6 @@ for (let i = 0; i < MOST; i++) {
   stars[1].kernel[i] = (Math.random() * 2 - 1) * SIZE
   stars[2].kernel[i] = 1 + Math.random() * (DEPTH - 1)
 }
-preview.innerHTML = `<div class="bar"><button></button> <output></output></div>
-  <div class="bar">
-    <label>Stars <input name="stars" type="range" min="20000" max="${MOST}" step="20000" value="${STARS}"> <b></b></label>
-    <label>Speed <input name="speed" type="range" min="0" max="20" step="0.5" value="${SPEED}"></label>
-  </div>
-  <div class="sky"><canvas></canvas></div>`
 const [canvas, button, output] = ['canvas', 'button', 'output'].map((name) => preview.querySelector(name))
 const context = canvas.getContext('2d')
 let by = 'kernel'
@@ -158,7 +159,7 @@ const again = () => {
 }
 const [starsInput, speedInput] = preview.querySelectorAll('input')
 const settings = () => {
-  count = Math.ceil(starsInput.value / 4) * 4 // the kernel takes four at a time
+  count = Math.min(MOST, Math.ceil(starsInput.value / 4) * 4) // the kernel takes four at a time
   speed = Number(speedInput.value)
   preview.querySelector('b').textContent = count.toLocaleString()
   again()
@@ -167,13 +168,11 @@ starsInput.addEventListener('input', settings)
 speedInput.addEventListener('input', settings)
 settings()
 
-const label = () => (button.textContent = by === 'kernel' ? 'Use JavaScript' : 'Use the kernel')
-label()
 button.addEventListener('click', () => {
   const next = by === 'kernel' ? 'js' : 'kernel'
   for (const one of stars) one[next].set(one[by])
   by = next
-  label()
+  button.textContent = by === 'kernel' ? 'Use JavaScript' : 'Use the kernel'
 })
 
 // The longer side is 960 to 1920 pixels: finer, and a star is too small to see.

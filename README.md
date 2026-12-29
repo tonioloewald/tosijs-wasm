@@ -23,12 +23,13 @@ A loop that stays slow however well the JavaScript is written, and runs over num
 [tosijs-3d](https://github.com/tonioloewald/tosijs-3d) looks for the nearest point on a body, 12,000
 points at a time (headless Chrome, on an M-series Mac, December 2026):
 
-| | time |
+| Optimization strategy | Time |
 | --- | --- |
+| none | 109 ms |
 | better JavaScript | 19 ms |
 | a kernel | 3.1 ms |
 
-Better JavaScript took the same search from 109 ms to 19, so try that first.
+Better JavaScript was the bigger step, so try that first.
 
 ## How to use it
 

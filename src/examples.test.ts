@@ -100,7 +100,7 @@ it('fib is JavaScript\u2019s, and wraps as the page says when it is made whole',
 it('the water moves as JavaScript moves it', async () => {
   const { ripple, rippleJS } = await example(
     'getting-started',
-    'preview.innerHTML',
+    'const toggle =',
     ['ripple', 'rippleJS'],
     1
   )

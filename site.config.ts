@@ -28,7 +28,7 @@ export default defineSiteConfig({
     new URL('./demo/static/favicon.svg', import.meta.url),
     'utf8'
   ),
-  theme: { accent: '#5a3df0' },
+  theme: { accent: '#5b2785' }, // a little darker than the icon's purple
   projectLinks: { tosijs: 'https://tosijs.net', github: GITHUB },
   navbarLinks: [
     { href: 'https://tosijs.net', label: 'tosijs', icon: 'tosi' },

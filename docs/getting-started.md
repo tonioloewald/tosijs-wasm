@@ -7,6 +7,12 @@ either and run it again.
 
 ## The smallest one: Fibonacci
 
+```html
+<table>
+  <tr><th>call</th><th>kernel</th><th>JavaScript</th></tr>
+</table>
+```
+
 ```js
 import { load } from 'tosijs-wasm/demo'
 
@@ -43,16 +49,12 @@ const time = (f, n) => {
   return Math.round(((performance.now() - start) / calls) * 1e6)
 }
 
-const table = document.createElement('table')
-preview.append(table)
-for (const cells of [
-  ['', 'kernel', 'JavaScript'],
-  ...[10, 46, 47, 78].map((n) => [`fib(${n})`, fib(n), fibJS(n)]),
-  ['ns a call', time(fib, 78), time(fibJS, 78)],
-]) {
-  const row = table.insertRow()
+const show = (...cells) => {
+  const row = preview.querySelector('table').insertRow()
   for (const cell of cells) row.insertCell().textContent = cell.toLocaleString()
 }
+for (const n of [10, 46, 47, 78]) show(`fib(${n})`, fib(n), fibJS(n))
+show('time, in ns', time(fib, 78), time(fibJS, 78))
 ```
 
 ```css
@@ -60,6 +62,7 @@ for (const cells of [
   margin: 10px;
   border-collapse: collapse;
 }
+.preview th,
 .preview td {
   padding: 5px 10px;
   text-align: right;
@@ -79,6 +82,15 @@ number. [What its numbers mean](https://wasm.tosijs.net/kernels/#what-its-number
 
 A pond of a hundred thousand cells or so. Eight times a frame, each moves according to the four round it. The kernel does four cells at a
 time. Tap the water.
+
+```html
+<div class="bar">
+  <label><input type="checkbox" checked> Use the kernel</label>
+  <span>Kernel: <b class="kernel">–</b> ms</span>
+  <span>JavaScript: <b class="js">–</b> ms</span>
+</div>
+<canvas></canvas>
+```
 
 ```js
 import { load } from 'tosijs-wasm/demo'
@@ -111,8 +123,8 @@ function rippleJS(now, before, w, h, fade) {
   }
 }
 
-preview.innerHTML = '<div class="bar"><button></button> <output></output></div><canvas></canvas>'
-const [button, output, canvas] = ['button', 'output', 'canvas'].map((name) => preview.querySelector(name))
+const toggle = preview.querySelector('input')
+const canvas = preview.querySelector('canvas')
 
 // Its edge stays still, and the cells between are a multiple of four.
 const box = canvas.getBoundingClientRect()
@@ -127,15 +139,13 @@ const pond = {
   kernel: [1, 2].map(() => room.buffer(Float32Array, w * h)),
   js: [1, 2].map(() => new Float32Array(w * h)),
 }
-const times = { kernel: [], js: [] }
 let by = 'kernel'
-const label = () => (button.textContent = by === 'kernel' ? 'Use JavaScript' : 'Use the kernel')
-label()
-button.addEventListener('click', () => {
-  const next = by === 'kernel' ? 'js' : 'kernel'
+let times = []
+toggle.addEventListener('change', () => {
+  const next = toggle.checked ? 'kernel' : 'js'
   pond[next].forEach((water, i) => water.set(pond[by][i]))
   by = next
-  label()
+  times = []
 })
 
 function drop(x, y, size = 12) {
@@ -155,7 +165,6 @@ canvas.addEventListener('pointerdown', (event) => {
 const context = canvas.getContext('2d')
 const picture = context.createImageData(w, h)
 const pixels = new Uint32Array(picture.data.buffer)
-const average = (list) => list.reduce((a, b) => a + b, 0) / list.length // finer than a page's clock
 let frames = 0
 function frame() {
   if (!canvas.isConnected) return room.free()
@@ -167,8 +176,13 @@ function frame() {
     move(now, before, w, h, FADE)
     pond[by] = [before, now]
   }
-  times[by].push(performance.now() - start)
-  if (times[by].length > 60) times[by].shift()
+  times.push(performance.now() - start)
+  if (times.length === 30) {
+    // an average, as one frame is too short for a page's clock
+    const average = times.reduce((a, b) => a + b) / times.length
+    preview.querySelector('.' + by).textContent = average.toFixed(2)
+    times = []
+  }
 
   // light from the left: a slope towards it is bright
   const water = pond[by][0]
@@ -177,11 +191,6 @@ function frame() {
     pixels[i] = (255 << 24) | ((165 + light) << 16) | ((105 + light) << 8) | (60 + light)
   }
   context.putImageData(picture, 0, 0)
-  if (frames % 15 === 0)
-    output.textContent = [['kernel', 'Kernel'], ['js', 'JavaScript']]
-      .filter(([key]) => times[key].length > 5)
-      .map(([key, name]) => `${name}: ${average(times[key]).toFixed(2)} ms`)
-      .join('\n')
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
@@ -195,15 +204,10 @@ requestAnimationFrame(frame)
 }
 .preview .bar {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 10px;
-}
-.preview output {
-  white-space: pre;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 10px;
   font-size: 14px;
-  line-height: 1.3;
-  min-height: 2.6em; /* two lines, so that the picture keeps its size */
   font-variant-numeric: tabular-nums;
 }
 .preview canvas {
