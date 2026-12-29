@@ -712,8 +712,11 @@ interface CompileContext {
   params: TypedParam[]
   /** Local variable definitions (name -> local index, type) */
   locals: Map<string, Local>
-  /** The variables that a fraction is put in somewhere, found by compiling the kernel. */
-  fractional: Set<acorn.VariableDeclarator>
+  /**
+   * The variables that something is put in that may not be a whole number, or past an i32, and the first
+   * such thing. Found by compiling the kernel.
+   */
+  fractional: Map<acorn.VariableDeclarator, acorn.Expression | undefined>
   /** The variables that a number is put in somewhere that a single can't be sure to hold. */
   wide: Set<acorn.VariableDeclarator>
   /** Types said in the body, `let n: i32`, by where the name starts. */
@@ -965,9 +968,9 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
         const { init } = declarator
         const said = ctx.said.get(declarator.id.start)
         const from = init ? inferExprType(init, ctx) : 'f64'
-        if (init && !isWhole(init, ctx)) ctx.fractional.add(declarator)
+        if (init && !isWhole(init, ctx)) notWhole(ctx, declarator, init)
         if (!init) {
-          ctx.fractional.add(declarator)
+          notWhole(ctx, declarator)
           if (said === 'i32')
             ctx.errors.push(
               `\`${name}\` is an i32, so it needs a value: with none it is NaN`
@@ -1303,6 +1306,62 @@ function compileAs(
       ...convert(inferExprType(inner, ctx), to, ctx, what),
     ]
   return [...compileExpression(node, ctx), ...convert(from, to, ctx, what)]
+}
+
+/** Notes that `put` is put in a variable, so that it can't be an i32. With nothing put in it, it is NaN. */
+function notWhole(
+  ctx: CompileContext,
+  declared: acorn.VariableDeclarator,
+  put?: acorn.Expression
+): void {
+  if (!ctx.fractional.has(declared)) ctx.fractional.set(declared, put)
+}
+
+/** What to say when `operator` needs an i32 and one of these isn't: which, and what made it so. */
+function needsWhole(
+  operator: string,
+  sides: acorn.Expression[],
+  ctx: CompileContext
+): string | undefined {
+  const names = sides.flatMap(namesIn)
+  for (const name of names) {
+    const local = getLocal(ctx, name)
+    const put = local?.declared && ctx.fractional.get(local.declared)
+    if (!put || local.type !== 'f64') continue
+    const text = writtenOut(put, ctx)
+    const why = `\`${operator}\` needs integer (i32) operands in WASM, and \`${name}\` is an f64, because \`${text}\` is put in it`
+    if (put.type !== 'BinaryExpression' || put.operator !== '>>>')
+      return `${why}: ${SAY_I32}`
+    // The bitwise operators take the 32 bits, whatever their sign. `%` doesn't.
+    return `${why} and can be past an i32${
+      operator === '%'
+        ? ''
+        : `: put \`(${text}) | 0\` in it, and write \`${name} >>> 0\` where you need the number`
+    }`
+  }
+}
+
+/** The variables an expression is made of, through its arithmetic. */
+const namesIn = (node: acorn.Expression | acorn.PrivateIdentifier): string[] =>
+  node.type === 'Identifier'
+    ? [node.name]
+    : node.type === 'BinaryExpression'
+    ? [...namesIn(node.left), ...namesIn(node.right)]
+    : node.type === 'UnaryExpression'
+    ? namesIn(node.argument)
+    : []
+
+/** Its text. What `h >>>= k` puts in `h` is nowhere in the text, so that is written out. */
+function writtenOut(node: acorn.Expression, ctx: CompileContext): string {
+  const { left, right } = node as acorn.BinaryExpression
+  const short =
+    node.type === 'BinaryExpression' &&
+    ctx.source.slice(left.end, right.start).includes(`${node.operator}=`)
+  if (!short) return textOf(node, ctx)
+  const by = textOf(right, ctx)
+  return `${textOf(left, ctx)} ${node.operator} ${
+    /^\w+$/.test(by) ? by : `(${by})`
+  }`
 }
 
 /** The `x` of `Math.trunc(x)`. */
@@ -1776,6 +1835,17 @@ function compileBinaryExpr(
       side.type = 'f64'
     }
   const [l, r] = sides
+  const why =
+    WHOLE_ONLY.includes(operator) &&
+    needsWhole(
+      operator,
+      sides.filter((s) => s.type !== 'i32').map((s) => s.node),
+      ctx
+    )
+  if (why) {
+    ctx.errors.push(why)
+    return []
+  }
   const code = operate(operator, l.code, l.type, r.code, r.type, ctx)
   return operator === '>>>' && inferExprType(node, ctx) === 'f64'
     ? [...code, Op.f64_convert_i32_u]
@@ -1946,7 +2016,8 @@ function compileUnaryExpr(
       // Bitwise not: x ^ -1
       if (type !== 'i32') {
         ctx.errors.push(
-          `\`~\` needs integer (i32) operands in WASM, and this is ${type}: ${SAY_I32}`
+          needsWhole('~', [node.argument as acorn.Expression], ctx) ??
+            `\`~\` needs integer (i32) operands in WASM, and this is ${type}: ${SAY_I32}`
         )
         return []
       }
@@ -2022,7 +2093,12 @@ function compileAssignment(
     isWhole(right, ctx) &&
     (plain || (operator !== '/' && isWhole(node.left, ctx)))
   if (!whole) {
-    if (local.declared) ctx.fractional.add(local.declared)
+    if (local.declared)
+      notWhole(
+        ctx,
+        local.declared,
+        plain ? right : ({ ...node, type: 'BinaryExpression', operator } as any)
+      )
     // One whose type isn't said is an f64 the next time round.
     if (type === 'i32' && local.said && !plain)
       ctx.errors.push(
@@ -2975,7 +3051,7 @@ function compileToFunction(
     // and so what others are. So compile until nothing new shows: only the last time counts, and there
     // are at most as many as there are variables.
     const returns = kernel.returnType as ReturnType | undefined
-    const fractional = new Set<acorn.VariableDeclarator>()
+    const fractional: CompileContext['fractional'] = new Map()
     const wide = new Set<acorn.VariableDeclarator>()
     const all = {
       fractional,

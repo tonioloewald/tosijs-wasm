@@ -201,7 +201,7 @@ start with `0.0`.
 `%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` work on whole numbers: an `i32`, or anything below that counts as whole. One
 that is past 32 bits throws. `n >>> 0` is never negative, as in
 JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31. So end a hash with
-`return h >>> 0`: `h >>>= 0` would make `h` itself an `f64`, and is refused.
+`return h >>> 0`. Putting `n >>> 0` in `h` makes `h` an `f64`, and the next `h ^= k` is refused: put `(n >>> 0) | 0` in it.
 
 **`f32` is single precision**, and an element of a `Float32Array` is one. Arithmetic on `f32`s alone, or
 with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it

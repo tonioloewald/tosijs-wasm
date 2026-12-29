@@ -984,3 +984,51 @@ export function f(): f64 { return LEAST }`)
     ).toMatch(/whole number/)
   })
 })
+
+it('says why a variable is not an i32, and advice it gives keeps the answer', async () => {
+  const start = 'export function f(n: i32, k: i32): f64 { let h = 0; '
+  const why = async (body: string) => {
+    try {
+      await loadFile(start + body + ' }')
+    } catch (e) {
+      return (e as Error).message
+    }
+    return 'compiled'
+  }
+  const advice =
+    '`h` is an f64, because `n >>> 0` is put in it and can be past an i32: ' +
+    'put `(n >>> 0) | 0` in it, and write `h >>> 0` where you need the number'
+  for (const use of ['h ^= k; return h', 'h = h ^ k; return h', 'return ~h'])
+    expect(await why(`h = n >>> 0; ${use}`)).toContain(advice)
+  expect(await why('h = n; h >>>= 0; return h')).toContain(
+    'put `(h >>> 0) | 0`'
+  )
+  // the brackets it needs are there
+  expect(await why('h = (h ^ n) >>> 0; h ^= k; return h')).toContain(
+    'put `((h ^ n) >>> 0) | 0` in it'
+  )
+  expect(await why('h = n; h >>>= k & 31; return h')).toContain(
+    'put `(h >>> (k & 31)) | 0` in it'
+  )
+  expect(await why('h = (h * 31 + n) >>> 0; return h')).toContain(
+    'put `((h * 31 + n) >>> 0) | 0` in it'
+  )
+  // `| 0` would change what is left over
+  const left = await why('h = n >>> 0; return h % 7')
+  expect(left).toContain('because `n >>> 0` is put in it')
+  expect(left).not.toContain('| 0')
+  expect(await why('h = n / 2; return h & 3')).toContain(
+    '`h` is an f64, because `n / 2` is put in it: '
+  )
+  // with nothing that needs an i32 there is nothing to refuse
+  expect(await why('h = n >>> 0; return h / 2')).toBe('compiled')
+
+  const asked = 'h = n >>> 0; h ^= k; h ^= h << 13; h ^= h >>> 17; return h'
+  const taken =
+    'h = (n >>> 0) | 0; h ^= k; h ^= h << 13; h ^= h >>> 17; return h >>> 0'
+  const { f } = await loadFile(start + taken + ' }')
+  const js = new Function('n', 'k', `let h = 0; ${taken}`)
+  expect(await why(asked)).toContain(advice)
+  for (const n of [0, 5, -5, 2147483647, -2147483648])
+    for (const k of [0, 1, -77]) expect(f(n, k)).toBe(js(n, k))
+})
