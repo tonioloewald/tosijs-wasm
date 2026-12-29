@@ -602,7 +602,7 @@ type VectorType = 'f32x4' | 'f64x2' | 'mask32x4' | 'mask64x2'
  * doubles for four singles and give nonsense: they are told apart here.
  */
 type WasmValueType = 'i32' | 'i64' | 'f32' | 'f64' | VectorType
-type ReturnType = 'i32' | 'f32' | 'f64'
+type ReturnType = 'i32' | 'f32' | 'f64' | VectorType
 
 const VECTORS: Record<string, string> = {
   f32x4: 'an f32x4',
@@ -2274,8 +2274,21 @@ function compileUpdate(
   node: acorn.UpdateExpression,
   ctx: CompileContext
 ): number[] {
+  if (node.argument.type === 'MemberExpression') {
+    const { start, end } = node
+    const one = { type: 'Literal', value: 1, raw: '1', start, end }
+    return compileArrayStore(
+      node.argument,
+      one as acorn.Literal,
+      node.operator === '++' ? '+=' : '-=',
+      ctx,
+      !node.prefix
+    )
+  }
   if (node.argument.type !== 'Identifier') {
-    ctx.errors.push('Update expression argument must be identifier')
+    ctx.errors.push(
+      `\`${node.operator}\` is for a variable or an element of an array`
+    )
     return []
   }
 
@@ -2373,7 +2386,8 @@ function compileArrayStore(
   target: acorn.MemberExpression,
   value: acorn.Expression,
   assignment: string,
-  ctx: CompileContext
+  ctx: CompileContext,
+  givesOld = false // `xs[i]++` gives what was there
 ): number[] {
   const element = compileElement(target, ctx)
   if (!element) return []
@@ -2382,12 +2396,17 @@ function compileArrayStore(
 
   let { code, type } = operand(assignment.slice(0, -1), value, ctx)
   const start = [...address]
+  let had: number[] | undefined
   if (assignment !== '=') {
     const operator = arithmeticOf(assignment, ctx)
     if (!operator) return []
     const at = ownLocal(ctx, 'i32')
     start.push(Op.local_tee, ...at)
     const old = [Op.local_get, ...at, info.loadOp, 0, 0]
+    if (givesOld) {
+      had = ownLocal(ctx, info.elementType)
+      old.push(Op.local_tee, ...had)
+    }
     const wide =
       WHOLE_ONLY.includes(operator) &&
       typeOf(operator, target, value, ctx) === 'f64'
@@ -2407,7 +2426,7 @@ function compileArrayStore(
     0,
     0,
     Op.local_get,
-    ...stored,
+    ...(had ?? stored),
   ]
 }
 
@@ -2795,6 +2814,13 @@ export const NUMBER_TYPES: Record<string, WasmValueType> = {
   int: 'i32',
 }
 
+/** And the vectors, which only a kernel's own code has: JavaScript has none. */
+const typeOfName = (name: string): WasmValueType | undefined =>
+  NUMBER_TYPES[name] ??
+  (Object.hasOwn(VECTORS, name) ? (name as VectorType) : undefined)
+const ONLY_INSIDE =
+  'which JavaScript has no value for: only a function without `export` can take or return one'
+
 /** The typed arrays a kernel may take. */
 export const ARRAY_TYPES = [
   'Float32Array',
@@ -2810,7 +2836,7 @@ export const ARRAY_TYPES = [
  * Why a parameter's type is refused, or nothing. An unknown name used to mean `f64`, so `n: I32`
  * compiled and `half(5)` was 2.5 (board #6015).
  */
-function whyNotAType(param: string): string | undefined {
+function whyNotAType(param: string, internal?: boolean): string | undefined {
   const [name, type] = param.split(':').map((s) => s.trim())
   if (
     type === undefined ||
@@ -2819,6 +2845,8 @@ function whyNotAType(param: string): string | undefined {
   )
     return
   const say = (why: string) => `parameter \`${name}\` is \`${type}\`, ${why}`
+  if (Object.hasOwn(VECTORS, type))
+    return internal ? undefined : say(ONLY_INSIDE)
   if (type === 'i64')
     return say(
       'which is not supported yet: a JavaScript number cannot be passed as one. Use i32 for a ' +
@@ -2854,7 +2882,7 @@ function parseTypeAnnotation(param: string): TypedParam {
     return { name, type: 'i32', isArray: true, arrayType: typeStr }
   }
 
-  return { name, type: NUMBER_TYPES[typeStr] ?? 'f64' }
+  return { name, type: typeOfName(typeStr) ?? 'f64' }
 }
 
 /**
@@ -3125,10 +3153,13 @@ function compileToFunction(
     (given.line ?? 1) + text.slice(0, at).split('\n').length - 1
   try {
     const refused =
-      kernel.params.map(whyNotAType).find(Boolean) ??
+      kernel.params.map((p) => whyNotAType(p, kernel.internal)).find(Boolean) ??
       (kernel.returnType === undefined ||
-      ['i32', 'f32', 'f64'].includes(kernel.returnType)
+      ['i32', 'f32', 'f64'].includes(kernel.returnType) ||
+      (kernel.internal && Object.hasOwn(VECTORS, kernel.returnType))
         ? undefined
+        : Object.hasOwn(VECTORS, kernel.returnType)
+        ? `it returns \`${kernel.returnType}\`, ${ONLY_INSIDE}`
         : `it returns \`${kernel.returnType}\`, and a kernel returns i32, f32, f64 (or number), or nothing`)
     if (refused) return { success: false, warnings: [], error: refused }
     const params = kernel.params.map(parseTypeAnnotation)
@@ -3277,7 +3308,7 @@ function withoutTypes(body: string): {
     // `a, b: i32 = 1` can only be a second variable
     if (!first && !(text(i - 1) === ',' && text(i + 3) === '=')) continue
     if (tokens[i].type.label !== 'name' || text(i + 1) !== ':') continue
-    const type = NUMBER_TYPES[text(i + 2)]
+    const type = typeOfName(text(i + 2))
     if (!type)
       return {
         body,
@@ -3416,7 +3447,7 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
     const type = returnTypeOf(b)
     // one that isn't a type is refused below, and its callers need some type until then
     const returns =
-      type === undefined || type in NUMBER_TYPES
+      type === undefined || typeOfName(type)
         ? (type as ReturnType | undefined)
         : 'f64'
     preSignatures.push({ params, returns })

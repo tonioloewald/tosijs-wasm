@@ -244,6 +244,9 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 `f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
 what JavaScript gives, to the last bit.
 
+A function without `export` can take and return an `f32x4`, an `f64x2` or a mask (`mask32x4`, `mask64x2`), such as
+one that adds up the four. An exported one can't, because JavaScript has no value for them.
+
 **For any length, do the fours, and then the last few one at a time:**
 
 ```typescript

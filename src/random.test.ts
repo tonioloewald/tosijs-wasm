@@ -57,6 +57,8 @@ function float(s: Scope, deep: number): string {
     () => `(${bits(s, deep - 1)} * 100003)`,
     () => `(${one(s.floats)}${one(['++', '--'])})`,
     () => `(${one(['++', '--'])}${one(s.floats)})`,
+    () => `(xs[${index(s, 1)}]${one(['++', '--'])})`,
+    () => `(${one(['++', '--'])}xs[${index(s, 1)}])`,
   ])()
 }
 
@@ -97,6 +99,8 @@ function whole(s: Scope, deep: number): string {
     () => `(${w()} ${one(['&&', '||'])} ${w()})`,
     () => `(${one(s.wholes)} = ${w()})`,
     () => `(ks[${index(s, 1)}] = ${w()})`,
+    () => small(`ks[${index(s, 1)}]${one(['++', '--'])}`),
+    () => small(`${one(['++', '--'])}ks[${index(s, 1)}]`),
     () => `twice(${w()} % 40)`,
   ])()
 }

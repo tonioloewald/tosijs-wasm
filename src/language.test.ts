@@ -1128,3 +1128,96 @@ it('says why a variable is not an i32, and advice it gives keeps the answer', as
   for (const n of [0, 5, -5, 2147483647, -2147483648])
     for (const k of [0, 1, -77]) expect(f(n, k)).toBe(js(n, k))
 })
+
+describe('what the first pilot wanted (board #6132, #6140)', () => {
+  it('`xs[i]++` and the like, on an array of any type', async () => {
+    const bodies = [
+      'xs[i]++\n  return xs[i] + 0.0',
+      'return xs[i]++ + 0.0',
+      'return ++xs[i] * 2',
+      'return xs[i]-- - xs[i]',
+      'let k = i\n  return --xs[k++] + k',
+      'return xs[xs[0]++] + xs[0]',
+      'let n = 0\n  while (xs[0]++ < 3) n++\n  return n + 0.5',
+    ]
+    for (const [type, numbers] of [
+      [Float32Array, [1, 2, 0.1, -0]],
+      [Float64Array, [1, 2, 0.1, 2 ** 53]],
+      [Int8Array, [1, 2, -100, 0]],
+      [Uint8Array, [1, 2, 200, 9]],
+      [Int16Array, [1, 2, -30000, 0]],
+      [Uint16Array, [1, 2, 60000, 9]],
+      [Int32Array, [1, 2, 2 ** 20, 0]],
+    ] as const)
+      for (const body of bodies) {
+        const whole = body.includes('xs[xs[0]++]')
+        const fits =
+          whole && type.name.startsWith('Float')
+            ? body.replace('xs[0]++', 'Math.trunc(xs[0]++)')
+            : body
+        // a single stays a single in a kernel: only what is kept can be compared
+        if (type === Float32Array && !body.startsWith('xs[i]++')) continue
+        await same(
+          `xs: ${type.name}, i: i32`,
+          fits,
+          ...[0, 1, 2, 3].map((i) => [new type(numbers), i])
+        )
+      }
+  })
+
+  it('a function that isn\u2019t exported can take vectors and give one', async () => {
+    const { total, near, count } =
+      await loadFile(`import type { f32, f64, i32 } from 'tosijs-wasm/kernel'
+function sum(v: f32x4): f32 {
+  return f32x4_extract_lane(v, 0) + f32x4_extract_lane(v, 1) + f32x4_extract_lane(v, 2) + f32x4_extract_lane(v, 3)
+}
+function madd(a: f32x4, k: f32, b: f32x4): f32x4 {
+  a = f32x4_mul(a, f32x4_splat(k))
+  return f32x4_add(a, b)
+}
+export function total(xs: Float32Array, n: i32): f32 {
+  let all: f32x4 = f32x4_splat(1)
+  for (let i = 0; i < n; i += 4) all = madd(f32x4_load(xs, i * 4), 2, all)
+  return sum(all)
+}
+function twice(v: f64x2): f64x2 { return f64x2_add(v, v) }
+export function near(x: f64): f64 { return f64x2_extract_lane(twice(f64x2_splat(x)), 1) }
+function under(v: f32x4, x: f32): mask32x4 { return f32x4_lt(v, f32x4_splat(x)) }
+export function count(xs: Float32Array, x: f32): i32 { return f32x4_any_true(under(f32x4_load(xs, 0), x)) }
+`)
+    expect(total(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]), 8)).toBe(76)
+    expect(near(0.1)).toBe(0.2)
+    expect(count(new Float32Array([5, 6, 7, 1]), 2)).toBe(1)
+    expect(count(new Float32Array([5, 6, 7, 1]), 1)).toBe(0)
+  })
+
+  it('and says why one that is exported can\u2019t, or that it is another vector', async () => {
+    const why = async (text: string) => {
+      try {
+        await loadFile(text)
+      } catch (e) {
+        return String(e)
+      }
+      return 'nothing'
+    }
+    const one = 'export function g(x: f64): f64 { return x }\n'
+    expect(await why('export function f(v: f32x4): void {}')).toMatch(
+      /`v` is `f32x4`.*without `export`/
+    )
+    expect(
+      await why('export function f(x: f32): f32x4 { return f32x4_splat(x) }')
+    ).toMatch(/f32x4.*without `export`/)
+    expect(
+      await why(
+        one +
+          'function f(v: f32x4): void {}\nexport function h(x: f64): void { f(f64x2_splat(x)) }'
+      )
+    ).toMatch(/f64x2/)
+    expect(
+      await why(
+        one +
+          'function f(v: f32x4): void {}\nexport function h(x: f64): void { f(x) }'
+      )
+    ).toMatch(/f32x4/)
+  })
+})
