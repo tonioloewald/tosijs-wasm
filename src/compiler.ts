@@ -622,6 +622,8 @@ interface TypedArrayInfo {
 }
 
 const TYPED_ARRAYS: Record<string, TypedArrayInfo> = {
+  // @ts-expect-error: not a key, but no prototype: `constructor` isn't in here
+  __proto__: null,
   Int8Array: {
     elementType: 'i32',
     bytesPerElement: 1,
@@ -712,6 +714,8 @@ interface CompileContext {
   locals: Map<string, Local>
   /** The variables that a fraction is put in somewhere, found by compiling the kernel. */
   fractional: Set<acorn.VariableDeclarator>
+  /** The variables that a number is put in somewhere that a single can't be sure to hold. */
+  wide: Set<acorn.VariableDeclarator>
   /** Types said in the body, `let n: i32`, by where the name starts. */
   said: Map<number, WasmValueType>
   /** The text the nodes are of, for messages. */
@@ -740,6 +744,8 @@ interface CompileContext {
   returns?: ReturnType
   /** Names declared in the CURRENT block scope (a duplicate is an error only here). */
   scopeNames: Set<string>
+  /** Names this block, or one round it, declares further down: they can't be used yet. */
+  coming: Set<string>
   /** WAT text representation lines (for debugging) */
   wat: string[]
   /** Current indentation level for WAT */
@@ -764,6 +770,8 @@ interface Local {
   declared?: acorn.VariableDeclarator
   /** The kernel says its type, so it can't be made another. */
   said?: boolean
+  /** It is a `const`. */
+  fixed?: boolean
 }
 
 /** `name` is passed as parameter `param` of the function at index `to`. */
@@ -777,7 +785,10 @@ function createContext(
   params: TypedParam[],
   returns: ReturnType | undefined,
   moduleFunctions: Map<string, ModuleFunctionSig>,
-  body: Pick<CompileContext, 'fractional' | 'said' | 'source' | 'constants'>
+  body: Pick<
+    CompileContext,
+    'fractional' | 'wide' | 'said' | 'source' | 'constants'
+  >
 ): CompileContext {
   const ctx: CompileContext = {
     ...body,
@@ -794,6 +805,7 @@ function createContext(
     needsMemory: false,
     returns,
     scopeNames: new Set(params.map((p) => p.name)),
+    coming: new Set(),
     wat: [],
     watIndent: 1,
     moduleFunctions,
@@ -813,7 +825,7 @@ function declareLocal(
   ctx: CompileContext,
   name: string,
   type: WasmValueType,
-  more?: Pick<Local, 'declared' | 'said'>
+  more?: Pick<Local, 'declared' | 'said' | 'fixed'>
 ): number {
   if (ctx.scopeNames.has(name)) {
     ctx.errors.push(`Duplicate local declaration: ${name}`)
@@ -822,9 +834,14 @@ function declareLocal(
   const index = ctx.nextLocalIndex++
   ctx.locals.set(name, { index, type, ...more })
   ctx.scopeNames.add(name)
+  ctx.coming.delete(name)
   ctx.localTypes.push(type)
   return index
 }
+
+/** A variable of the compiler's own, by its encoded index. No kernel can have a name with a space. */
+const ownLocal = (ctx: CompileContext, type: WasmValueType): number[] =>
+  encodeULEB128(declareLocal(ctx, `own ${ctx.nextLocalIndex}`, type))
 
 /**
  * Run `body` in a new block scope, as `let`/`const` in JavaScript: names declared inside get
@@ -832,8 +849,14 @@ function declareLocal(
  * still gets a fresh index; only the NAME is scoped. Two sibling `for (let i …)` loops used to
  * collide ("Duplicate local declaration: i").
  */
-function inScope<T>(ctx: CompileContext, body: () => T): T {
+function inScope<T>(
+  ctx: CompileContext,
+  body: () => T,
+  statements: acorn.Statement[] = []
+): T {
   const savedLocals = ctx.locals
+  const savedComing = ctx.coming
+  ctx.coming = new Set([...ctx.coming, ...declaredIn(statements)])
   const savedNames = ctx.scopeNames
   ctx.locals = new Map(ctx.locals)
   ctx.scopeNames = new Set()
@@ -841,22 +864,40 @@ function inScope<T>(ctx: CompileContext, body: () => T): T {
     return body()
   } finally {
     ctx.locals = savedLocals
+    ctx.coming = savedComing
     ctx.scopeNames = savedNames
   }
 }
 
+/** The names that these statements declare for the block they are in. */
+const declaredIn = (statements: acorn.Statement[]): string[] =>
+  statements.flatMap((s) =>
+    s.type === 'VariableDeclaration'
+      ? s.declarations.flatMap(({ id }) =>
+          id.type === 'Identifier' ? [id.name] : []
+        )
+      : []
+  )
+
 function getLocal(ctx: CompileContext, name: string): Local | undefined {
-  return ctx.locals.get(name)
+  return ctx.coming.has(name) ? undefined : ctx.locals.get(name)
 }
 
 /** The number of the file that `name` is, if no variable hides it. */
 function getConstant(ctx: CompileContext, name: string): Constant | undefined {
-  return getLocal(ctx, name) ? undefined : ctx.constants.get(name)
+  return ctx.coming.has(name) || getLocal(ctx, name)
+    ? undefined
+    : ctx.constants.get(name)
 }
 
 // ============================================================================
 // AST Compilation
 // ============================================================================
+
+/** `push(...code)` fails on a very long list. */
+function append(to: number[], code: number[]): void {
+  for (const byte of code) to.push(byte)
+}
 
 /** Compile a statement, return WASM instructions */
 function compileStatement(
@@ -873,6 +914,7 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
     case 'ExpressionStatement': {
       // Expression statement - compile and drop result
       const expr = (node as acorn.ExpressionStatement).expression
+      notUsed(expr)
       const exprCode = compileExpression(expr, ctx)
       // Drop the result since this is a statement (value not used)
       return [...exprCode, Op.drop]
@@ -902,6 +944,10 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
     case 'VariableDeclaration': {
       const decl = node as acorn.VariableDeclaration
       const code: number[] = []
+      if (decl.kind === 'var')
+        ctx.errors.push(
+          '`var` is not supported, because its scope is the whole kernel: write `let`'
+        )
       for (const declarator of decl.declarations) {
         if (declarator.id.type !== 'Identifier') {
           ctx.errors.push('Destructuring is not supported in a kernel')
@@ -921,16 +967,21 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
               `\`${name}\` is an i32, so it needs a value: with none it is NaN`
             )
         }
-        // A whole number to start with, and a fraction later: it has to hold both.
+        // A whole number to start with, and a fraction later, or a single and then a double: it has to
+        // hold both.
         const type =
           said ??
-          (from === 'i32' && ctx.fractional.has(declarator) ? 'f64' : from)
+          ((from === 'i32' && ctx.fractional.has(declarator)) ||
+          (from === 'f32' && ctx.wide.has(declarator))
+            ? 'f64'
+            : from)
         const value = init
           ? compileAs(init, type, ctx, `\`${name}\``)
           : [Op.f64_const, ...encodeF64(NaN), ...convert('f64', type, ctx, '')]
         const index = declareLocal(ctx, name, type, {
           declared: declarator,
           said: said !== undefined,
+          fixed: decl.kind === 'const',
         })
         code.push(...value, Op.local_set, ...encodeULEB128(index))
       }
@@ -966,7 +1017,11 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
     case 'ForStatement': {
       const forStmt = node as acorn.ForStatement
       // The init's `let` is scoped to the loop, as in JavaScript.
-      return inScope(ctx, () => compileLoop(forStmt, ctx))
+      return inScope(
+        ctx,
+        () => compileLoop(forStmt, ctx),
+        forStmt.init?.type === 'VariableDeclaration' ? [forStmt.init] : []
+      )
     }
 
     case 'IfStatement': {
@@ -976,13 +1031,17 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
 
     case 'BlockStatement': {
       const block = node as acorn.BlockStatement
-      return inScope(ctx, () => {
-        const code: number[] = []
-        for (const stmt of block.body) {
-          code.push(...compileStatement(stmt, ctx))
-        }
-        return code
-      })
+      return inScope(
+        ctx,
+        () => {
+          const code: number[] = []
+          for (const stmt of block.body) {
+            append(code, compileStatement(stmt, ctx))
+          }
+          return code
+        },
+        block.body
+      )
     }
 
     // A stray `;` is a statement that does nothing; it was refused as "EmptyStatement" (#4121).
@@ -1054,6 +1113,9 @@ function compileLoop(
   ctx: CompileContext
 ): number[] {
   const code: number[] = []
+  if (node.type === 'ForStatement')
+    for (const part of [node.init, node.update])
+      if (part && part.type !== 'VariableDeclaration') notUsed(part)
   if (node.type === 'ForStatement' && node.init)
     code.push(
       ...(node.init.type === 'VariableDeclaration'
@@ -1064,7 +1126,7 @@ function compileLoop(
     ? [...compileCondition(node.test, ctx), Op.i32_eqz, Op.br_if, 1]
     : []
   code.push(Op.block, Type.void, Op.loop, Type.void)
-  if (node.type !== 'DoWhileStatement') code.push(...leave)
+  if (node.type !== 'DoWhileStatement') append(code, leave)
 
   code.push(Op.block, Type.void)
   ctx.nesting += 3
@@ -1073,13 +1135,13 @@ function compileLoop(
     continue: ctx.nesting,
     broken: false,
   })
-  code.push(...compileStatement(node.body, ctx))
+  append(code, compileStatement(node.body, ctx))
   const { broken } = ctx.loops.pop()!
   if (broken) BROKEN.add(node)
   ctx.nesting -= 3
   code.push(Op.end)
 
-  if (node.type === 'DoWhileStatement') code.push(...leave)
+  if (node.type === 'DoWhileStatement') append(code, leave)
   if (node.type === 'ForStatement' && node.update)
     code.push(...compileExpression(node.update, ctx), Op.drop)
   code.push(Op.br, 0, Op.end, Op.end)
@@ -1116,12 +1178,24 @@ function goesOn(node: acorn.Statement | null | undefined): boolean {
 function compileIf(node: acorn.IfStatement, ctx: CompileContext): number[] {
   const code = [...compileCondition(node.test, ctx), Op.if, Type.void]
   ctx.nesting++
-  code.push(...compileStatement(node.consequent, ctx))
+  append(code, compileStatement(node.consequent, ctx))
   if (node.alternate)
-    code.push(Op.else, ...compileStatement(node.alternate, ctx))
+    append(code, [Op.else, ...compileStatement(node.alternate, ctx)])
   ctx.nesting--
   code.push(Op.end)
   return code
+}
+
+/** Expressions whose value nobody reads: only there can a kernel that returns nothing be called. */
+const NOT_USED = new WeakSet<acorn.Node>()
+function notUsed(node: acorn.Expression): void {
+  NOT_USED.add(node)
+  if (node.type === 'SequenceExpression') node.expressions.forEach(notUsed)
+  else if (node.type === 'LogicalExpression') notUsed(node.right)
+  else if (node.type === 'ConditionalExpression') {
+    notUsed(node.consequent)
+    notUsed(node.alternate)
+  }
 }
 
 /** Whether a condition compiles to exactly 0 or 1. A number doesn't: 1 & 2 is 0, but `1 && 2` is true. */
@@ -1211,7 +1285,9 @@ function compileAs(
 ): number[] {
   const from = inferExprType(node, ctx)
   // a vector is refused as one
-  if (to === 'i32' && !isVector(from) && !isWhole(node, ctx))
+  // `n >>> 0` is whole, but may be past an i32 (then this throws), so it isn't what `isWhole` asks
+  const shifted = node.type === 'BinaryExpression' && node.operator === '>>>'
+  if (to === 'i32' && !isVector(from) && !isWhole(node, ctx) && !shifted)
     ctx.errors.push(mayHaveFraction(what, textOf(node, ctx)))
   // Going to an i32 drops the fraction by itself.
   const inner = to === 'i32' ? truncated(node) : undefined
@@ -1236,6 +1312,7 @@ const mathMethod = (node: acorn.Expression): string | undefined => {
   return callee.type === 'MemberExpression' &&
     callee.object.type === 'Identifier' &&
     callee.object.name === 'Math' &&
+    !callee.computed &&
     callee.property.type === 'Identifier'
     ? callee.property.name
     : undefined
@@ -1307,6 +1384,19 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
   }
 }
 
+/** Whether it is a number written out, or a constant, that is the same in single precision. */
+function fitsSingle(node: acorn.Expression, ctx: CompileContext): boolean {
+  if (node.type === 'UnaryExpression' && node.operator === '-')
+    return fitsSingle(node.argument, ctx)
+  const value =
+    node.type === 'Literal'
+      ? node.value
+      : node.type === 'Identifier'
+      ? getConstant(ctx, node.name)?.value
+      : undefined
+  return typeof value === 'number' && Math.fround(value) === value
+}
+
 function convert(
   from: WasmValueType,
   to: WasmValueType,
@@ -1352,6 +1442,28 @@ function resultOf(
   return wider(a, b)
 }
 
+/** Whether a number is written as a whole one: `4` and `0xfe`, but not `4.0` or `1E3`. */
+export const writtenWhole = (raw: string): boolean =>
+  /^0[xob]/i.test(raw) || !/[.e]/i.test(raw)
+
+/** Whether `x >>> by` is always an i32: when it moves at least one place. 0 leaves 2 ** 31 and more. */
+function fitsShifted(by: acorn.Expression, ctx: CompileContext): boolean {
+  const places =
+    by.type === 'Literal'
+      ? by.value
+      : by.type === 'Identifier'
+      ? getConstant(ctx, by.name)?.value
+      : undefined
+  return typeof places === 'number' && (places & 31) !== 0
+}
+
+/** `-0`: no i32 is that. */
+const isMinusZero = (node: acorn.Expression): boolean =>
+  node.type === 'UnaryExpression' &&
+  node.operator === '-' &&
+  node.argument.type === 'Literal' &&
+  node.argument.value === 0
+
 /** Infer the WASM type of an expression */
 function inferExprType(
   node: acorn.Expression,
@@ -1361,11 +1473,8 @@ function inferExprType(
     case 'Literal': {
       const lit = node as acorn.Literal
       if (typeof lit.value === 'number') {
-        // Check if the raw source contains a decimal point (e.g., "0.0")
-        // This indicates the user wants a float even if the value is an integer
-        if (lit.raw && (lit.raw.includes('.') || lit.raw.includes('e'))) {
-          return 'f64'
-        }
+        // `0.0` is an f64 though its value is whole
+        if (!writtenWhole(lit.raw!)) return 'f64'
         // Check if it's an integer that fits in i32
         if (
           Number.isInteger(lit.value) &&
@@ -1386,6 +1495,7 @@ function inferExprType(
 
     case 'BinaryExpression': {
       const { operator, left, right } = node
+      if (operator === '>>>') return fitsShifted(right, ctx) ? 'i32' : 'f64'
       return resultOf(
         operator,
         inferExprType(left as acorn.Expression, ctx),
@@ -1426,9 +1536,9 @@ function inferExprType(
 
     case 'UnaryExpression': {
       const unary = node as acorn.UnaryExpression
-      if (unary.operator === '!') {
-        return 'i32' // boolean result
-      }
+      // true or false, or 32 bits
+      if (unary.operator === '!' || unary.operator === '~') return 'i32'
+      if (isMinusZero(node)) return 'f64'
       // For negation and bitwise not, result type matches argument type
       return inferExprType(unary.argument as acorn.Expression, ctx)
     }
@@ -1479,11 +1589,20 @@ const constantCode = ({ type, value }: Constant): number[] =>
     ? [Op.f32_const, ...encodeF32(value)]
     : [Op.f64_const, ...encodeF64(value)]
 
+/** Why there is no `name`. */
+const unknown = (ctx: CompileContext, name: string, what: string) =>
+  ctx.coming.has(name)
+    ? `\`${name}\` is used before its own \`let\` or \`const\``
+    : `Unknown ${what}: ${name}`
+
 /** Why `name` can't be assigned to. */
 const notAVariable = (ctx: CompileContext, name: string) =>
   getConstant(ctx, name)
     ? `\`${name}\` is a constant, so it can't be changed`
-    : `Unknown variable: ${name}`
+    : unknown(ctx, name, 'variable')
+
+const fixed = (name: string) =>
+  `\`${name}\` is a \`const\`, so it can't be changed: write \`let\``
 
 /** Compile an expression, return WASM instructions */
 function compileExpression(
@@ -1524,7 +1643,7 @@ function compileExpression(
       }
       const constant = getConstant(ctx, name)
       if (constant) return constantCode(constant)
-      ctx.errors.push(`Unknown identifier: ${name}`)
+      ctx.errors.push(unknown(ctx, name, 'identifier'))
       return [Op.f64_const, ...encodeF64(0)]
     }
 
@@ -1580,13 +1699,13 @@ function compileExpression(
       const type = inferExprType(node, ctx)
       const what = `one side of \`${node.operator}\``
       const left = compileAs(node.left, type, ctx, what)
-      const kept = declareLocal(ctx, `__kept_${ctx.nextLocalIndex}`, type)
-      const get = [Op.local_get, ...encodeULEB128(kept)]
+      const kept = ownLocal(ctx, type)
+      const get = [Op.local_get, ...kept]
       const right = compileAs(node.right, type, ctx, what)
       const [yes, no] = node.operator === '&&' ? [right, get] : [get, right]
       return [
         ...left,
-        ...truth([Op.local_tee, ...encodeULEB128(kept)], type, ctx),
+        ...truth([Op.local_tee, ...kept], type, ctx),
         Op.if,
         Type[type],
         ...yes,
@@ -1599,6 +1718,7 @@ function compileExpression(
     case 'SequenceExpression': {
       const seq = node as acorn.SequenceExpression
       const code: number[] = []
+      seq.expressions.slice(0, -1).forEach(notUsed)
       for (let i = 0; i < seq.expressions.length; i++) {
         code.push(...compileExpression(seq.expressions[i], ctx))
         // Drop all but last value
@@ -1620,15 +1740,47 @@ function compileBinaryExpr(
   node: acorn.BinaryExpression,
   ctx: CompileContext
 ): number[] {
+  const { operator, right } = node
   const left = node.left as acorn.Expression
-  return operate(
-    node.operator,
-    compileExpression(left, ctx),
-    inferExprType(left, ctx),
-    compileExpression(node.right, ctx),
-    inferExprType(node.right, ctx),
-    ctx
+  const sides = [left, right].map((side) => ({
+    node: side,
+    ...(BITWISE.includes(operator)
+      ? bitsOf(side, ctx)
+      : { type: inferExprType(side, ctx), code: compileExpression(side, ctx) }),
+  }))
+  // A single can't be every i32, so the two are compared as doubles: 16777217 isn't 16777216.
+  if (
+    COMPARISONS.includes(operator) &&
+    sides.some((s) => s.type === 'f32') &&
+    sides.some((s) => s.type === 'i32' && !fitsSingle(s.node, ctx))
   )
+    for (const side of sides) {
+      side.code = [...side.code, ...convert(side.type, 'f64', ctx, operator)]
+      side.type = 'f64'
+    }
+  const [l, r] = sides
+  const code = operate(operator, l.code, l.type, r.code, r.type, ctx)
+  return operator === '>>>' && inferExprType(node, ctx) === 'f64'
+    ? [...code, Op.f64_convert_i32_u]
+    : code
+}
+
+/**
+ * An operand of a bitwise operator. That takes the 32 bits of a number, so what `>>>` gives is as good
+ * before it is made a number: `h ^ (h >>> n)`.
+ */
+function bitsOf(
+  node: acorn.Expression,
+  ctx: CompileContext
+): { type: WasmValueType; code: number[] } {
+  const type = inferExprType(node, ctx)
+  const code = compileExpression(node, ctx)
+  return type === 'f64' &&
+    node.type === 'BinaryExpression' &&
+    node.operator === '>>>' &&
+    code.at(-1) === Op.f64_convert_i32_u
+    ? { type: 'i32', code: code.slice(0, -1) }
+    : { type, code }
 }
 
 const OPERATORS: Record<string, Partial<Record<WasmValueType, number>>> = {
@@ -1720,8 +1872,14 @@ function compileUnaryExpr(
   node: acorn.UnaryExpression,
   ctx: CompileContext
 ): number[] {
-  const arg = compileExpression(node.argument as acorn.Expression, ctx)
-  const type = inferExprType(node.argument as acorn.Expression, ctx)
+  if (isMinusZero(node)) return [Op.f64_const, ...encodeF64(-0)]
+  const { code: arg, type } =
+    node.operator === '~'
+      ? bitsOf(node.argument, ctx)
+      : {
+          code: compileExpression(node.argument, ctx),
+          type: inferExprType(node.argument, ctx),
+        }
   if (isVector(type)) {
     const lanes = type.endsWith('x4') ? 'f32x4' : 'f64x2'
     ctx.errors.push(
@@ -1798,6 +1956,11 @@ function compileAssignment(
     return []
   }
 
+  if (local.fixed) {
+    ctx.errors.push(fixed(name))
+    return []
+  }
+
   const { type } = local
   const what = `\`${name}\``
   const { right } = node
@@ -1815,6 +1978,14 @@ function compileAssignment(
         mayHaveFraction(what, `${name} ${operator} (${textOf(right, ctx)})`)
       )
   }
+  const put = inferExprType(right, ctx)
+  if (
+    local.declared &&
+    (plain
+      ? put !== 'f32' && !fitsSingle(right, ctx)
+      : resultOf(operator, type, put) === 'f64')
+  )
+    ctx.wide.add(local.declared)
   const set = [Op.local_tee, ...encodeULEB128(local.index)] // which also gives the value
   if (plain) {
     if (type === 'i32' && !whole && !local.said)
@@ -1862,6 +2033,11 @@ function compileUpdate(
   const local = getLocal(ctx, name)
   if (!local) {
     ctx.errors.push(notAVariable(ctx, name))
+    return []
+  }
+
+  if (local.fixed) {
+    ctx.errors.push(fixed(name))
     return []
   }
 
@@ -1946,24 +2122,24 @@ function compileArrayStore(
   if (assignment !== '=') {
     const operator = arithmeticOf(assignment, ctx)
     if (!operator) return []
-    const at = declareLocal(ctx, `__at_${ctx.nextLocalIndex}`, 'i32')
-    start.push(Op.local_tee, ...encodeULEB128(at))
-    const old = [Op.local_get, ...encodeULEB128(at), info.loadOp, 0, 0]
+    const at = ownLocal(ctx, 'i32')
+    start.push(Op.local_tee, ...at)
+    const old = [Op.local_get, ...at, info.loadOp, 0, 0]
     code = operate(operator, old, info.elementType, code, type, ctx)
     type = resultOf(operator, info.elementType, type)
   }
-  const stored = declareLocal(ctx, `__stored_${ctx.nextLocalIndex}`, type)
+  const stored = ownLocal(ctx, type)
   return [
     ...start,
     ...code,
     Op.local_tee,
-    ...encodeULEB128(stored),
+    ...stored,
     ...convert(type, info.elementType, ctx, `\`${name}\``),
     info.storeOp,
     0,
     0,
     Op.local_get,
-    ...encodeULEB128(stored),
+    ...stored,
   ]
 }
 
@@ -1972,12 +2148,21 @@ function compileCall(
   node: acorn.CallExpression,
   ctx: CompileContext
 ): number[] {
+  const called = node.callee.type === 'Identifier' ? node.callee.name : ''
+  const fn = ctx.moduleFunctions.get(called)
+  if (
+    !NOT_USED.has(node) &&
+    (fn ? !fn.returns : called in SIMD && called.endsWith('_store'))
+  )
+    ctx.errors.push(`\`${called}\` gives nothing, so its value can't be used`)
+
   // Handle Math.xxx calls
   if (node.callee.type === 'MemberExpression') {
     const callee = node.callee as acorn.MemberExpression
     if (
       callee.object.type === 'Identifier' &&
       (callee.object as acorn.Identifier).name === 'Math' &&
+      !callee.computed &&
       callee.property.type === 'Identifier'
     ) {
       const method = (callee.property as acorn.Identifier).name
@@ -2000,7 +2185,6 @@ function compileCall(
     // composed module. This is the cross-function `call <index>` path —
     // the consumer's wasm body calls a library kernel directly, with no
     // JS↔wasm boundary crossing.
-    const fn = ctx.moduleFunctions.get(calleeName)
     if (fn) {
       return compileWasmFunctionCall(
         fn,
@@ -2026,9 +2210,8 @@ function compileCall(
       : node.callee.type
   ctx.errors.push(
     node.callee.type === 'Identifier'
-      ? `'${calleeText}' cannot be called from WASM: it is not a WASM intrinsic or another ` +
-          `\`wasm function\` in this module (an imported one is reached by composition: ` +
-          `DOCS-WASM, "Libraries and composition")`
+      ? `there is no kernel \`${calleeText}\` here, and nothing else can be called: a kernel can call the ` +
+          'others of its file, `Math` and the `f32x4_*` and `f64x2_*` operations'
       : `Unsupported function call: ${calleeText}`
   )
   return [Op.f64_const, ...encodeF64(0)]
@@ -2131,7 +2314,7 @@ interface Simd {
   gives: WasmValueType
 }
 
-const SIMD: Record<string, Simd> = {}
+const SIMD: Record<string, Simd> = Object.create(null)
 for (const [lanes, one, mask] of [
   ['f32x4', 'f32', 'mask32x4'],
   ['f64x2', 'f64', 'mask64x2'],
@@ -2228,7 +2411,15 @@ function compileSIMDCall(
       }
     }
   })
-  if (name.endsWith('_select')) given.push(given.shift()!)
+  if (name.endsWith('_select')) {
+    // WebAssembly wants the mask last, and JavaScript works it out first.
+    const mask = given.shift()!
+    if (args.slice(1).some((arg) => changes(arg))) {
+      const kept = ownLocal(ctx, simd.takes[0] as WasmValueType)
+      given.unshift([...mask, Op.local_set, ...kept])
+      given.push([Op.local_get, ...kept])
+    } else given.push(mask)
+  }
   if (name.endsWith('_store')) {
     ctx.writes.add((args[0] as acorn.Identifier).name)
     // It gives nothing, so leave a 0 for the statement it is in to drop.
@@ -2245,6 +2436,20 @@ function compileSIMDCall(
   return [...given.flat(), ...encodeSIMD(simd.op), ...lane]
 }
 
+/** Whether working it out can change a variable or an array. */
+function changes(node: any): boolean {
+  if (Array.isArray(node)) return node.some(changes)
+  if (!node || typeof node.type !== 'string') return false
+  return (
+    node.type === 'AssignmentExpression' ||
+    node.type === 'UpdateExpression' ||
+    (node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      !(node.callee.name in SIMD)) ||
+    Object.values(node).some(changes)
+  )
+}
+
 /** Compile Math.xxx calls */
 function compileMathCall(
   method: string,
@@ -2252,13 +2457,20 @@ function compileMathCall(
   ctx: CompileContext
 ): number[] {
   const one: Record<string, number> = {
+    // @ts-expect-error: not a key, but no prototype: `constructor` isn't in here
+    __proto__: null,
     abs: Op.f64_abs,
     ceil: Op.f64_ceil,
     floor: Op.f64_floor,
     trunc: Op.f64_trunc,
     sqrt: Op.f64_sqrt,
   }
-  const any: Record<string, number> = { min: Op.f64_min, max: Op.f64_max }
+  const any: Record<string, number> = {
+    // @ts-expect-error: not a key, but no prototype: `constructor` isn't in here
+    __proto__: null,
+    min: Op.f64_min,
+    max: Op.f64_max,
+  }
   const number = (arg: acorn.Expression) =>
     compileAs(arg, 'f64', ctx, `Math.${method}`)
   if (method in one) {
@@ -2306,6 +2518,8 @@ function compileMathCall(
 
 /** Parse type annotation from capture string like "arr: Float32Array" */
 export const NUMBER_TYPES: Record<string, WasmValueType> = {
+  // @ts-expect-error: not a key, but no prototype: `constructor` isn't in here
+  __proto__: null,
   i32: 'i32',
   f32: 'f32',
   f64: 'f64',
@@ -2498,8 +2712,9 @@ function buildMultiFunctionModule(
 
   // Assemble module
   const sections = [...header, ...typeSection]
-  if (importSection.length > 0) sections.push(...importSection)
-  sections.push(...funcSection, ...exportSection, ...codeSection)
+  if (importSection.length > 0) append(sections, importSection)
+  for (const section of [funcSection, exportSection, codeSection])
+    append(sections, section)
   return sections
 }
 
@@ -2702,8 +2917,10 @@ function compileToFunction(
     // are at most as many as there are variables.
     const returns = kernel.returnType as ReturnType | undefined
     const fractional = new Set<acorn.VariableDeclarator>()
+    const wide = new Set<acorn.VariableDeclarator>()
     const all = {
       fractional,
+      wide,
       said: new Map([...said].map(([at, type]) => [at + head.length, type])),
       source,
       constants: new Map(Object.entries(kernel.constants ?? {})),
@@ -2712,11 +2929,12 @@ function compileToFunction(
     let code: number[]
     let known: number
     do {
-      known = fractional.size
+      known = fractional.size + wide.size
       ctx = createContext(params, returns, moduleFunctions, all)
+      ctx.coming = new Set(declaredIn(body as acorn.Statement[]))
       code = []
-      for (const stmt of body) code.push(...compileStatement(stmt, ctx))
-    } while (fractional.size > known)
+      for (const stmt of body) append(code, compileStatement(stmt, ctx))
+    } while (fractional.size + wide.size > known)
 
     if (returns) {
       if (

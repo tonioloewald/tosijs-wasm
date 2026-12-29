@@ -233,6 +233,13 @@ it('exactly as far as is allowed is near enough, and any further isn’t', async
   expect(check(1, -1.5, 0.5)).toEqual({ same: 1.5 })
 })
 
+it('`compare` has to give numbers', async () => {
+  const compare = { scale: () => [undefined] }
+  expect(await whyNot({ compare })).toMatch(
+    /number 0 of `compare` is undefined/
+  )
+})
+
 // Never run: `bun run typecheck` is the test.
 export function whatTscRefuses(file: string) {
   const plain = (xs: Float32Array): number => xs[0]

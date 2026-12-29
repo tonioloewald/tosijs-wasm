@@ -1,14 +1,15 @@
 /** The command, `tosijs-wasm`: writes `nearest.wasm.ts` beside each `nearest.kernels.ts`. */
 import {
   existsSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { KernelError, WRITTEN, writeModule } from './module'
-import { readKernels } from './read'
+import { KernelError, WRITTEN, writeModule } from './module.js'
+import { readKernels } from './read.js'
 
 const HELP = `tosijs-wasm [--check] [file or folder …]
 
@@ -74,6 +75,9 @@ export function run(
         )
       else if (check) throw new KernelError(outOfDate(to, was))
       else {
+        // It isn't there, so what is at its name can only be a link to nowhere.
+        if (was === undefined && lstatSync(target, { throwIfNoEntry: false }))
+          throw new KernelError(`${to} is a link to a file that isn't there`)
         writeFileSync(target, text)
         say(`wrote ${to}`)
       }

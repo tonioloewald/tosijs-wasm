@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -117,4 +118,13 @@ it('says what is wrong with how it was called', () => {
     expect(said).toMatch(why)
   }
   expect(command('--help').code).toBe(0)
+})
+
+it('doesn’t write through a link to a file that isn’t there', () => {
+  put('a.kernels.ts', twice())
+  symlinkSync(join(dir, 'elsewhere.ts'), join(dir, 'a.wasm.ts'))
+  const { code, said } = command()
+  expect(code).toBe(1)
+  expect(said).toMatch(/a\.wasm\.ts is a link/)
+  expect(existsSync(join(dir, 'elsewhere.ts'))).toBe(false)
 })

@@ -255,3 +255,27 @@ it('each exported kernel says what it writes', () => {
   expect(text).toContain('/** Only reads its arrays. */\nexport function sum(')
   expect(text).toContain('/** Writes `to`. */\nexport function scale(')
 })
+
+describe('arrays that share memory with one that is kept (board #6100)', () => {
+  const KERNELS = `wasm function put(xs: Float32Array, x: f64) { xs[0] = x }
+wasm function first(xs: Float32Array): f64 { return xs[0] }`
+
+  it('can’t be kept too, or written to', async () => {
+    const m = await loadWith(kernelsIn(KERNELS))
+    const all = new Float32Array(4)
+    const part = all.subarray(0, 2)
+    const [one, two] = [m.space(), m.space()]
+    one.keep(all)
+    expect(() => two.keep(part)).toThrow(/shares memory with one that is kept/)
+    expect(() => m.put(part, 7)).toThrow(/shares memory with one that is kept/)
+    expect(m.first(part)).toBe(0) // reading is fine
+    m.put(all, 7)
+    expect(m.first(part)).toBe(7)
+    const apart = new Float32Array(all.buffer, 0, 0)
+    two.keep(apart)
+    one.free()
+    m.put(part, 8) // it isn't kept any more
+    expect(all[0]).toBe(8)
+    two.keep(part)
+  })
+})

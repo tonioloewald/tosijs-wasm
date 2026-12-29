@@ -66,7 +66,7 @@ was a kernel 22 times faster than its solver; a better method in plain JavaScrip
 ## Commands
 
 ```sh
-bun test                    # about a second
+bun test                    # a few seconds
 bun run typecheck
 bun run format              # prettier; format:check only looks
 bun run build               # dist/

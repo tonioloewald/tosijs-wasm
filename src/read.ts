@@ -13,8 +13,13 @@
  * JavaScript once `let n: i32` (the compiler's work) and `xs[i]!` are seen to.
  */
 import * as acorn from 'acorn'
-import { NUMBER_TYPES, type Constant, type Kernel } from './compiler'
-import { KernelError, type ModuleOptions } from './module'
+import {
+  NUMBER_TYPES,
+  writtenWhole,
+  type Constant,
+  type Kernel,
+} from './compiler.js'
+import { KernelError, type ModuleOptions } from './module.js'
 
 /** What `writeModule` takes: `writeModule(file.kernels, file.options)`. */
 export interface KernelFile {
@@ -72,7 +77,7 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
     if (constant) {
       const [, isExported, name] = constant
       declare(name, start)
-      const said = take(/:\s*([^=]*?)\s*(?==)/)?.[1]
+      const said = take(/:([^=]*)(?==)/)?.[1].trim()
       if (said !== undefined && !Object.hasOwn(NUMBER_TYPES, said))
         refuse(
           start,
@@ -109,8 +114,9 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
           start,
           `\`${name}\` is an i32, and ${known.value} isn't a whole number of 32 bits`
         )
-      constants.set(name, { type, value: known.value })
-      if (isExported) exported[name] = known.value
+      const number = type === 'f32' ? Math.fround(known.value) : known.value
+      constants.set(name, { type, value: number })
+      if (isExported) exported[name] = number
       continue
     }
 
@@ -137,7 +143,7 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
           `\`${name}\`: \`${param}\` is not a parameter a kernel can have: write a name and its type, \`n: i32\``
         )
     at = end + 1
-    const returns = take(/\s*:\s*([^{]*?)\s*(?=\{)/)?.[1]
+    const returns = take(/\s*:([^{]*)(?=\{)/)?.[1].trim()
     if (returns === undefined)
       refuse(
         start,
@@ -263,10 +269,7 @@ function valueOf(
       return of(node.expression)
     case 'Literal':
       return typeof node.value === 'number'
-        ? made(
-            node.value,
-            /^0[xob]/i.test(node.raw!) || !/[.e]/i.test(node.raw!)
-          )
+        ? made(node.value, writtenWhole(node.raw!))
         : no
     case 'Identifier': {
       const known = constants.get(node.name)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { run } from './command'
+import { run } from './command.js'
 
 process.exitCode = run(process.argv.slice(2), process.cwd(), (line) =>
   console.log(line)

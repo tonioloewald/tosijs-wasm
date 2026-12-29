@@ -38,6 +38,10 @@ function square(x: f64): f64 {
 
 Anything else is refused, with its line.
 
+**How to write the import** is up to your project, as for any file: `./nearest.wasm` for a bundler,
+`./nearest.wasm.js` with `moduleResolution: nodenext`, and `./nearest.wasm.ts` if Node or Bun runs the
+TypeScript itself. `tsc` has to know `WebAssembly` and `atob`: have `dom` in its `lib`, or `@types/node`.
+
 **Import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
 run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.
 
@@ -49,7 +53,10 @@ With no file or folder, it looks through the folder it is run in, but not in `no
 with a dot. It writes a module only when it changed, and never over a file it didn't write. A mistake is
 reported as `file:line`, and it exits with 1.
 
-`--check` writes nothing and fails if a module is missing or old. It is for CI. If you use a formatter, have it
+**Run it again after you upgrade tosijs-wasm.** A module you committed has the old compiler's work in it, and
+keeps it until then.
+
+`--check` writes nothing and fails if a module is missing or old, also after an upgrade. It is for CI. If you use a formatter, have it
 leave `*.wasm.ts` alone, or `--check` will find the modules changed.
 
 ## Checked against JavaScript
@@ -124,7 +131,7 @@ test('the kernels agree with their JavaScript', () => {
 
 A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this much of it:
 
-- `let`, assignment (`+=`, `-=`, `*=`, `/=`, `++` and `--` too)
+- `let` and `const`, assignment (`+=`, `-=`, `*=`, `/=`, `++` and `--` too)
 - `if` and `else`, `? :`, `&&`, `||`, `!`
 - `for`, `while`, `do while`, `break`, `continue`, `return`
 - arithmetic and comparisons
@@ -133,12 +140,18 @@ A kernel is a function over numbers and typed arrays. Its body is JavaScript, bu
 - calls to the other kernels of the same module, in any order
 - the `f32x4_*` and `f64x2_*` operations
 
-Anything else doesn't compile, and the message names it. **You may miss** `switch`, labels, and `%=` and
+Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`, labels, and `%=` and
 the bitwise assignments. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
 kernel returns only with `return`: a last line that is a bare `a + b` is refused.
 
 A kernel can't allocate. The arrays it works on, the one for its results included, are given to it. It
 can read and write their elements, and pass one on to another kernel that takes the same kind.
+
+**An index is not checked.** Reading past the end of an array is `undefined` in JavaScript. A kernel reads
+whatever is there in the module's memory, often another array, and writing there changes that array. A negative
+index does the same backwards. The kernel throws only when the place is outside the module's memory
+altogether. Checking every index would cost the speed, so the loop has to be right: `Checked`, above, helps to
+find out.
 
 ## Parameters
 
@@ -162,12 +175,19 @@ wrong numbers.
 
 | | in a kernel | in JavaScript |
 | --- | --- | --- |
-| `2e9 + 2e9` | `-294967296` | `4e9` |
+| `n + n`, where `n` is 2000000000 | `-294967296` | `4000000000` |
 | `-7 % 2` | `-1` | `-1` |
 | `1 / -n`, where `n` is 0: there is no negative zero | `Infinity` | `-Infinity` |
 | `1 % 0` | throws | `NaN` |
 
-`%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` need `i32` on both sides.
+An index outside its array is different too: see above.
+
+**Arithmetic on `i32`s that passes 32 bits wraps round, and nothing is said.** That goes for a sum of whole
+numbers too: `let s = 0` with the elements of an `Int32Array` added is an `i32`. If it may pass 2147483647,
+start with `0.0`.
+
+`%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` need `i32` on both sides. `n >>> 0` is never negative, as in
+JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31.
 
 **`f32` is single precision**, and an element of a `Float32Array` is one. Arithmetic on `f32`s alone, or
 with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it
@@ -175,11 +195,12 @@ JavaScript's.
 
 **A variable holds what is put in it.** One that starts with a whole number is an `i32` as long as only
 whole numbers are put in it, and an `f64` if a fraction may be. So `let s = 0` will do for a sum, and a
-counter is still fast. A `let x` with no value is `NaN`.
+counter is still fast. In the same way one that starts with an element of a `Float32Array` is an `f32` until
+an `f64` is put in it. A `let x` with no value is `NaN`.
 
 What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, and `+`, `-`, `*`, `Math.min`, `max` and
-`abs` of those. `/` never does. If the value turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
-and the kernel throws.
+`abs` of those. `/` never does. If a number made an `i32` turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
+and the kernel throws. So does putting one in an element of an array of whole numbers.
 
 **To be sure of a type, say it:** `let n: i32 = 0`, or `f32` or `f64`.
 
@@ -229,7 +250,8 @@ What is written is a TypeScript file that imports nothing. It exports:
 ## Memory
 
 A kernel works in its module's own memory, so an array has to be in there. **You can pass any typed
-array, or a plain one.** It is copied in for the call. It is copied back only if the kernel may write it,
+array, or a plain one.** It is copied in for the call. If the kernel's array is of whole numbers and yours
+holds one that can't be in it, such as 1.5, or 300 for a `Uint8Array`, the call throws. It is copied back only if the kernel may write it,
 which the compiler finds out by itself, so there is nothing to declare.
 
 **If you call often with the same data, put it in a `space`.** It stays there, and calls don't copy it:
@@ -247,7 +269,8 @@ body.free() // the room is used again
 ```
 
 - **A kept array that you change and don't `changed` is still the old one to a kernel.** What a kernel
-  writes to it needs no telling.
+  writes to it needs no telling. Say it before the next call: if the kernel writes to that array, all of it is
+  copied back, and a change it wasn't told of is lost.
 - After `free`, the arrays made by `buffer` are refused. The room will hold something else, so don't read
   them either. Kept arrays are ordinary ones again.
 - A space that is never freed keeps its room.
@@ -256,6 +279,7 @@ body.free() // the room is used again
 
 - A part of a buffer (`cells.subarray(4)`). Pass the buffer, and where to start as a number.
 - Two different arrays that share memory, when the kernel writes to one. The same array twice is fine.
+- Keeping an array that shares memory with one that is kept, or a kernel writing to one that does.
 
 **`MEMORY` is the module's room in bytes**, 64 MB unless the file says, and 2 GB at most. It never grows. When
 an array doesn't fit, the call or `buffer` throws a `RangeError` that says how large the largest free

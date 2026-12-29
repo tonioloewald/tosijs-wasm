@@ -11,7 +11,7 @@
  *   the compiler knows
  */
 
-import { compileKernels, ARRAY_TYPES, type Kernel } from './compiler'
+import { compileKernels, ARRAY_TYPES, type Kernel } from './compiler.js'
 
 /** Thrown when a kernel does not compile. The message names each one, and why. */
 export class KernelError extends Error {
@@ -51,9 +51,12 @@ export function writeModule(
       throw wrong(`two exports are called \`${name}\`: rename the kernel`)
     names.add(name)
   }
-  for (const name of Object.keys(constants))
+  for (const name of Object.keys(constants)) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(name))
+      throw wrong(`a constant can't be called \`${name}\``)
     if (RESERVED.has(name) || names.has(name))
       throw wrong(`two exports are called \`${name}\`: rename the constant`)
+  }
   if (kernels.every((k) => k.internal)) throw wrong('no kernel is exported')
   const compiled = compileKernels(kernels)
   const failed = compiled.results.flatMap((r, i) =>
@@ -126,7 +129,9 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
 }`
     }
   )
-  const base64 = btoa(String.fromCharCode(...compiled.bytes))
+  const base64 = btoa(
+    Array.from(compiled.bytes, (byte) => String.fromCharCode(byte)).join('')
+  )
   const bytes = Math.ceil(memory / PAGE) * PAGE
   const numbers = Object.entries(constants)
     .map(([name, value]) => {
@@ -150,7 +155,7 @@ const RESERVED = new Set(
     'BYTES MEMORY_BYTES memory memoryFailure imports compute failure ready start taken claim release ' +
     'places placeIn copyBack overlap KINDS always space buffer Space TypedArray ArrayType Take Placed Place ' +
     'Block WebAssembly atob WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
-    'ArrayBuffer Array undefined ' +
+    'ArrayBuffer Array Number String Set Function keeping undefined ' +
     ARRAY_TYPES.join(' ')
   ).split(' ')
 )
@@ -171,7 +176,10 @@ const head = (from?: string) => `${WRITTEN}${
 /** The comment above a kernel: its own, and what is known about its arrays. */
 function about(comment?: string, says?: string): string {
   if (!comment) return says ? `/** ${says} */\n` : ''
-  const lines = [...comment.split('\n'), ...(says ? ['', says] : [])]
+  const lines = [
+    ...comment.replaceAll('*/', '* /').split('\n'),
+    ...(says ? ['', says] : []),
+  ]
   return `/**\n${lines.map((l) => ` * ${l}`.trimEnd()).join('\n')}\n */\n`
 }
 
@@ -310,6 +318,8 @@ export interface Space {
 const taken: Block[] = []
 /** Every array that stays, whichever space it is in. */
 const places = new WeakMap<object, Place>()
+/** The arrays of yours that are kept. */
+const keeping = new Set<TypedArray>()
 const KINDS = [
   Float32Array,
   Float64Array,
@@ -383,12 +393,17 @@ export function space(): Space {
         throw new Error(
           "this array is in the kernels' memory already, so it can't be kept"
         )
+      if (sharesKept(array))
+        throw new Error(
+          "this array shares memory with one that is kept, so it can't be kept too"
+        )
       const block = claim(array.byteLength, 'an array to keep')
       blocks.push(block)
       const copy = new Type(memory.buffer, block.at, array.length)
       copy.set(array)
       places.set(array, { at: block.at, Type, copy })
       kept.push(array)
+      keeping.add(array)
       return array
     },
     changed(array) {
@@ -403,7 +418,10 @@ export function space(): Space {
       freed = true
       for (const block of blocks) release(block)
       for (const place of buffers) place.freed = true
-      for (const array of kept) places.delete(array)
+      for (const array of kept) {
+        places.delete(array)
+        keeping.delete(array)
+      }
     },
   }
 }
@@ -427,6 +445,13 @@ function overlap(a: TypedArray, b: TypedArray): boolean {
     a.byteOffset < b.byteOffset + b.byteLength &&
     b.byteOffset < a.byteOffset + a.byteLength
   )
+}
+
+/** Does an array that isn't kept share memory with one that is? Then its copy would be left behind. */
+function sharesKept(array: TypedArray): boolean {
+  for (const kept of keeping)
+    if (kept !== array && overlap(kept, array)) return true
+  return false
 }
 
 /**
@@ -460,6 +485,10 @@ function placeIn(
     throw new TypeError(
       \`'\${name}' was given a part of a buffer for '\${param}': pass the buffer itself, and where to start as a number\`
     )
+  if (writes && !place && sharesKept(given))
+    throw new TypeError(
+      \`'\${name}' was given an array for '\${param}' that shares memory with one that is kept, and writes to it: pass the one that is kept\`
+    )
   // It has one address already if it stays, or if this call has it under another name.
   const found =
     place?.Type === Type
@@ -487,6 +516,13 @@ function placeIn(
   const copy = new Type(memory!.buffer, block.at, given.length)
   call.push({ how, given, at: block.at, copy, block }) // first, so that its room is given back
   copy.set(given)
+  // A whole number would be cut off or wrap round, and nobody would know.
+  if (!(given instanceof (Type as unknown as Function)) && !/^F/.test(Type.name))
+    for (let i = 0; i < given.length; i++)
+      if (copy[i] !== given[i])
+        throw new RangeError(
+          \`'\${name}' takes a \${Type.name}, and '\${param}' holds \${given[i]} at [\${i}], which can't be in one\`
+        )
   return block.at
 }
 

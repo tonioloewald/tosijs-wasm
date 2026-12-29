@@ -29,12 +29,15 @@ buildSync({
   external: ['acorn'],
 })
 chmodSync(join(ROOT, 'dist/cli.js'), 0o755)
-const bytes = readFileSync(out)
-console.log(
-  `dist/index.js: ${(bytes.length / 1000).toFixed(0)} KB, ${(
-    gzipSync(bytes).length / 1000
-  ).toFixed(0)} KB gzipped`
-)
+for (const name of ['index', 'cli', 'check']) {
+  const bytes = readFileSync(join(ROOT, `dist/${name}.js`))
+  const size = (n: number) => `${(n / 1000).toFixed(0)} KB`
+  console.log(
+    `dist/${name}.js: ${size(bytes.length)}, ${size(
+      gzipSync(bytes).length
+    )} gzipped`
+  )
+}
 
 const types = Bun.spawnSync(['bunx', 'tsc', '-p', 'tsconfig.build.json'], {
   cwd: ROOT,

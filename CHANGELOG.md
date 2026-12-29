@@ -22,6 +22,8 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
 - **`Uint32Array` and `Uint8ClampedArray` are refused**, because they would give wrong numbers.
 - **Nothing is put on the page.** Each module has its own `space`, `buffer` and `ready`, where tjs-lang
   had the global `wasmBuffer`.
+- **`var` is refused**, and so is changing a `const`. A `var` had the scope of a `let`, which gave wrong answers.
+- **An array holding a number its kernel can't is refused**: 1.5 for an `Int32Array`, or 300 for a `Uint8Array`.
 - **There is no fallback.** A kernel that can't run throws, saying why.
 - **A full memory says so**, with how much is left.
 - **Memory can be given back**, and its size is chosen: `space()`, and `writeModule(kernels, { memory })`.
@@ -36,10 +38,15 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
 - **`&&` and `||` between cheap tests don't branch.** A test that reads no array and calls nothing is worked
   out at once with the one before it. The starfield's frame takes a sixth less time (Chrome, M5 Max).
 - **`let s = 0` can hold a fraction.** It was an `i32` for good, and `s = s + 0.5` three times gave 0. Now a
-  variable is an `i32` only while whole numbers are put in it. `let n: i32 = 0` says which it is.
+  variable is an `i32` only while whole numbers are put in it, and an `f32` only while singles are. `let n: i32 = 0` says which it is.
 - **A fraction isn't dropped unless you say so**, with `Math.trunc(x)`: in an `i32` variable or parameter, an
   index, an offset, or what a kernel returns. An `i32` argument from JavaScript has to be a whole number of 32
   bits.
+- **`n >>> 0` is never negative**, as in JavaScript. It was read as an `i32`, so a random number made with it could be
+  below 0.
+- **`-0` is -0**, and a single is compared with a whole number as doubles: 16777216 isn't 16777217.
+- **A select works out its mask first**, also when the other two change what the mask reads.
+- **A variable can't be used before its own `let`**, and what a kernel that returns nothing gives can't be used.
 - **`xs[i] /= 2` divides.** It added. `xs[i] *= 0.5` in an array of whole numbers gave 0.
 - **`Math.min` and `Math.max` look at every argument**, not the last two.
 - **`xs[i] = value` works out `i` first**, as JavaScript does.

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { ARRAY_TYPES } from './compiler'
 import { writeModule } from './module'
-import { corpus, kernelsIn, load } from './kernels.probe'
+import { corpus, kernelsIn, load, loadWith } from './kernels.probe'
 
 const DOUBLE = `wasm function double(xs: Float32Array, n: i32): f64 {
   for (let i = 0; i < n; i++) { xs[i] = xs[i] * 2.0 }
@@ -208,6 +208,78 @@ wasm function c(x: f64): f64 { return Math.sin(x) }`)
     expect(() => writeModule([named('buffer')])).toThrow(/`buffer`/)
     expect(() => writeModule([named('f'), named('f')])).toThrow(/`f`/)
     expect(() => writeModule([])).toThrow('there are no kernels')
+  })
+
+  it('an array whose numbers its kernel can’t hold is refused', async () => {
+    const m =
+      await load(`wasm function first(xs: Int32Array): f64 { return xs[0] }
+wasm function byte(xs: Uint8Array): f64 { return xs[0] }
+wasm function single(xs: Float32Array): f64 { return xs[0] }`)
+    expect(m.first([3])).toBe(3)
+    expect(m.first(new Float64Array([-3]))).toBe(-3)
+    expect(m.byte(new Int32Array([255]))).toBe(255)
+    expect(m.single([0.1])).toBe(Math.fround(0.1)) // what a Float32Array does
+    for (const [run, given] of [
+      [m.first, [1.5]],
+      [m.first, [NaN]],
+      [m.first, [2 ** 31]],
+      [m.byte, [300]],
+      [m.byte, new Int8Array([-1])],
+    ] as const)
+      expect(() => run(given)).toThrow(/'xs' holds .*\[0\]/)
+    m.byte([1]) // and its room was given back
+  })
+
+  it('no kernel can take the name of something its module uses', async () => {
+    const text = await writeModule([
+      {
+        id: 'f',
+        name: 'f',
+        params: ['xs: Float32Array', 'n: i32'],
+        body: 'xs[n] = 1',
+      },
+    ])
+    const code = text.replace(/'[^'\n]*'|\/\*[\s\S]*?\*\/|\/\/.*/g, '')
+    const used = Object.getOwnPropertyNames(globalThis).filter(
+      (name) =>
+        new RegExp(`(?<![\\w$.])${name}(?![\\w$:])`).test(code) &&
+        name !== 'name'
+    )
+    expect(used).toContain('Number')
+    for (const name of used)
+      expect(
+        () => writeModule([{ id: name, name, params: [], body: '' }]),
+        name
+      ).toThrow(/two exports are called/)
+  })
+
+  it('a very large file of kernels compiles', async () => {
+    const lines = 'x = x * 1.5 + 0.25\n'.repeat(12_000)
+    const m = await loadWith([
+      {
+        id: 'f',
+        name: 'f',
+        params: ['x: f64'],
+        returnType: 'f64',
+        body: `if (x > 0) { ${lines} }\n return x`,
+      },
+    ])
+    expect(m.f(-1)).toBe(-1)
+  })
+
+  it('refuses text that would become code', () => {
+    const kernel = {
+      id: 'f',
+      name: 'f',
+      params: [],
+      returnType: 'f64',
+      body: 'return 1.0',
+    }
+    expect(() => writeModule([kernel], { constants: { 'x=1;//': 1 } })).toThrow(
+      /x=1;\/\//
+    )
+    const text = writeModule([{ ...kernel, comment: '*/ globalThis.X = 1 /*' }])
+    expect(text).not.toContain('*/ globalThis')
   })
 
   // The library this is for emits with tsc, file by file, and commits what was written.

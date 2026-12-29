@@ -371,3 +371,27 @@ export function g(): f64 { return 1 }`
     )
   })
 })
+
+it('a long run of spaces is read at once', () => {
+  const gap = ' '.repeat(20_000)
+  const began = performance.now()
+  for (const text of [
+    `const X:${gap}`,
+    `const X:${gap}f64${gap}5`,
+    `export function f():${gap}`,
+    `export function f():${gap}f64${gap};`,
+    `import type${gap}x`,
+    `export${gap}`,
+    `export function f(): Checked<${gap}f64${gap}> { return 1 }`,
+  ])
+    whyNot(text)
+  // It took minutes, so this is no measurement: it only has to end.
+  expect(performance.now() - began).toBeLessThan(5000)
+})
+
+it('an f32 constant is the same number in the module and in its kernels', async () => {
+  const m = await loadFile(`export const X: f32 = 0.1
+export function f(): f64 { return X }`)
+  expect(m.X).toBe(Math.fround(0.1))
+  expect(m.f()).toBe(m.X)
+})

@@ -18,7 +18,7 @@ edit them.
 
 A loop that stays slow however well the JavaScript is written, and runs over numbers. For example,
 [tosijs-3d](https://github.com/tonioloewald/tosijs-3d) looks for the nearest point on a body, 12,000
-points at a time (Chrome, on a Mac):
+points at a time (headless Chrome, on an M-series Mac, December 2026):
 
 | | time |
 | --- | --- |
@@ -64,7 +64,8 @@ dot(a, new Float32Array(1024), 1024) // any other array is copied in for the cal
 body.free() // gives the room back
 ```
 
-In CI, `tosijs-wasm --check` fails if you changed a kernel and didn't run it again.
+Run it again when you change a kernel or upgrade tosijs-wasm. In CI, `tosijs-wasm --check` fails if you
+didn't.
 
 **4. Say what it must agree with.** A kernel that returns `Checked<f64, typeof dotPlain, 0.001>` names its
 JavaScript and how close it has to be, and `checkKernels` compares the two in a test
@@ -75,4 +76,4 @@ limits are. Keeping data in the kernels' memory can matter more than the kernel:
 
 ## Licence
 
-Code: Apache-2.0. Documentation: CC0 ([LICENSE-CONTENT](LICENSE-CONTENT)).
+Code: Apache-2.0. Documentation: CC0 ([LICENSE-CONTENT](https://github.com/tonioloewald/tosijs-wasm/blob/main/LICENSE-CONTENT)).

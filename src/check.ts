@@ -12,9 +12,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { SOURCE, stale } from './command'
-import { KernelError, writeModule } from './module'
-import { readKernels } from './read'
+import { SOURCE, stale } from './command.js'
+import { KernelError, writeModule } from './module.js'
+import { readKernels } from './read.js'
 
 /** The functions of a module of kernels, and no other thing it exports. */
 type Kernels = Record<string, unknown>
@@ -101,10 +101,12 @@ export function checkKernels<K extends Kernels>({
       const args = copies(given)
       const result = run(...args)
       return chosen
-        ? Array.from(chosen(args, result), (value, i) => ({
-            what: `number ${i} of \`compare\``,
-            value,
-          }))
+        ? Array.from(chosen(args, result), (value, i) => {
+            const what = `number ${i} of \`compare\``
+            if (typeof value !== 'number')
+              throw new KernelError(`\`${name}\`: ${what} is ${value}`)
+            return { what, value }
+          })
         : everything(names, args, result)
     }
 

@@ -4,7 +4,13 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { compileKernels } from './compiler'
-import { asJavaScript, kernelsIn, load, refusal } from './kernels.probe'
+import {
+  asJavaScript,
+  kernelsIn,
+  load,
+  loadFile,
+  refusal,
+} from './kernels.probe'
 
 const F = (xs: number[]) => new Float64Array(xs)
 const VALUES = [0, -0, 1, -2.5, 7, NaN, Infinity]
@@ -562,5 +568,280 @@ wasm function f(a: f64): f64 { return g(a) }`)
     expect([f(7), f(-2147483648), f(-0)]).toEqual([7, -2147483648, 0])
     for (const wrong of [2.7, 3e9, NaN, undefined])
       expect(() => f(wrong)).toThrow(/'f' takes a whole number.*'n'/)
+  })
+})
+
+describe('found by the first review (board #6100)', () => {
+  const refusedAs = (body: string) =>
+    refusal(`wasm function f(a: f64, n: i32): f64 { ${body} }`)
+
+  it('`var` is refused: its scope is not `let`’s', () => {
+    for (const body of [
+      'var x = 0\n  if (a > 0) { var x = 5 }\n  return x',
+      'for (var i = 0; i < n; i++) {}\n  return 1.0',
+      'var a = 2\n  return a',
+    ])
+      expect(refusedAs(body)).toMatch(/`var`.*write `let`/)
+  })
+
+  it('a `const` can’t be changed, wherever it is', async () => {
+    for (const change of [
+      'x = 2',
+      'x += 1',
+      'x++',
+      '--x',
+      'if (a > 0) { x = 2 }',
+    ])
+      expect(refusedAs(`const x = 1\n  ${change}\n  return x`)).toMatch(
+        /`x` is a `const`, so it can't be changed/
+      )
+    await same(
+      'a: f64',
+      'const x = a\n  { let x = 1\n x = 2 }\n  return x',
+      ...singles
+    )
+  })
+
+  // Every way a variable can start, with every kind of value put in it later, every way.
+  const starts = { i32: 'n', f32: 'xs[0]', f64: 'a' }
+  const later = { i32: 'm', f32: 'xs[1]', f64: 'b' }
+  type Kind = keyof typeof starts
+  for (const start of Object.keys(starts) as Kind[])
+    for (const next of Object.keys(later) as Kind[])
+      it(`a variable that starts as an ${start} holds an ${next}`, async () => {
+        const [m, n, a, b] = [16777217, 3, 0.1, 0.7]
+        const xs = new Float32Array([0.3, 0.9])
+        const values = { i32: [n, m], f32: [xs[0], xs[1]], f64: [a, b] }
+        const [x, y] = [values[start][0], values[next][1]]
+        // singles alone, or with an i32, are worked out in singles
+        const singles = start === 'f32' && next !== 'f64'
+        const round = singles ? Math.fround : (z: number) => z
+        for (const [change, want] of [
+          [`x = ${later[next]}`, y],
+          [`if (a > 0) { x = ${later[next]} }`, y],
+          [`x = x + ${later[next]}`, round(round(x) + round(y))],
+          [`x += ${later[next]}`, round(round(x) + round(y))],
+          [`x -= ${later[next]}`, round(round(x) - round(y))],
+          [`x *= ${later[next]}`, round(round(x) * round(y))],
+          [`x /= ${later[next]}`, round(round(x) / round(y))],
+        ] as const) {
+          const { f } = await load(
+            `wasm function f(a: f64, b: f64, n: i32, m: i32, xs: Float32Array): f64 { let x = ${starts[start]}
+  ${change}
+  return x }`
+          )
+          expect(f(a, b, n, m, xs), change).toBe(want)
+        }
+      })
+
+  it('singles stay singles when what is put in them fits, or it is said', async () => {
+    const inSingles = async (body: string) => {
+      const { f } = await load(
+        `wasm function f(xs: Float32Array): f64 { ${body} }`
+      )
+      return f(new Float32Array([0.1, 0.2]))
+    }
+    const sum = Math.fround(Math.fround(0.1) + Math.fround(0.2))
+    expect(sum).not.toBe(Math.fround(0.1) + Math.fround(0.2))
+    for (const zero of ['0', '0.0', '-0.5'])
+      expect(
+        await inSingles(
+          `let x = xs[0]\n  if (x > 9) { x = ${zero} }\n  x += xs[1]\n  return x`
+        ),
+        zero
+      ).toBe(sum)
+    expect(await inSingles('let x: f32 = 0.0\n  x = 0.1\n  return x')).toBe(
+      Math.fround(0.1)
+    )
+  })
+
+  it('a variable can’t be used before its own `let`', async () => {
+    for (const body of [
+      '{ let y = a\n let a = 2\n return y + a }',
+      '{ a = 1\n let a = 2 }\n  return a',
+      '{ a++\n const a = 2 }\n  return a',
+      '{ let a = a\n return a }',
+      'for (let n = n; n < 3; n++) {}\n  return a',
+      '{ { x = 1.0 }\n let x = 2 }\n  return a',
+    ])
+      expect(refusedAs(body)).toMatch(/`\w` is used before its own `let`/)
+    await same(
+      'a: f64',
+      '{ let y = a\n { let a = y + 1\n y = a }\n return y + a }',
+      ...singles
+    )
+  })
+
+  it('nor does it mean the constant of the file until then', async () => {
+    const file = (body: string) =>
+      loadFile(`const X = 5\nexport function f(): f64 { ${body} }`)
+    for (const body of [
+      'let y = X\n let X = 2\n return y + X',
+      '{ let y = X\n let X = 2\n return y + X }',
+    ])
+      await expect(file(body)).rejects.toThrow(/`X` is used before its own/)
+    const { f } = await file('let y = X\n { let X = 2\n y += X }\n return y')
+    expect(f()).toBe(7)
+  })
+
+  it('a written -0 is -0', async () => {
+    await same('a: f64', 'return 1 / -0', [1])
+    await same('a: f64', 'let x = -0\n  return a / x', [1])
+    await same('a: f64', 'return -0', [1])
+    await same('xs: Float64Array', 'return xs[-0]', [F([3])])
+  })
+
+  it('a single is compared with a whole number as JavaScript does', async () => {
+    const xs = new Float32Array([16777216])
+    for (const op of ['<', '>', '<=', '>=', '==', '!='])
+      for (const [l, r] of [
+        ['xs[0]', 'n'],
+        ['n', 'xs[0]'],
+        ['xs[0]', '16777217'],
+      ])
+        await same(
+          'xs: Float32Array, n: i32',
+          `if (${l} ${op} ${r}) { return 1.0 }\n  return 0.0`,
+          [xs, 16777217],
+          [xs, 16777216],
+          [xs, 5]
+        )
+  })
+
+  it('a number means the same however it is written', async () => {
+    await same('n: i32', 'return n * 1E3 + n * 1e3', [2000000000])
+    const { f } = await load('wasm function f(n: i32): i32 { return n & 0xfe }')
+    expect(f(0x1ff)).toBe(0xfe)
+  })
+
+  it('a name every object has is no name here', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'valueOf']) {
+      expect(refusedAs(`return Math.${name}(a)`)).toMatch(/Unknown Math method/)
+      expect(refusedAs(`return ${name}(a)`)).toMatch(/there is no kernel `/)
+      expect(refusedAs(`let x: ${name} = 1\n  return x`)).toMatch(
+        /a variable is an i32, f32 or f64/
+      )
+      for (const text of [`(x: ${name}): f64`, `(x: f64): ${name}`])
+        expect(refusal(`wasm function f${text} { return 1.0 }`), text).toMatch(
+          new RegExp(name)
+        )
+    }
+  })
+})
+
+/** docs/kernels.md, "An index is not checked", says exactly this. */
+it('an index outside its array reads or changes another array', async () => {
+  const m =
+    await load(`wasm function at(xs: Float64Array, i: i32): f64 { return xs[i] }
+wasm function put(xs: Float64Array, i: i32, x: f64) { xs[i] = x }`)
+  const a = m.buffer(Float64Array, 2)
+  const b = m.buffer(Float64Array, 2)
+  b.fill(7)
+  expect(m.at(a, 2)).toBe(7)
+  m.put(a, 2, 42)
+  expect(b[0]).toBe(42)
+  expect(() => m.at(a, 100_000_000)).toThrow(WebAssembly.RuntimeError)
+})
+
+describe('found by the review of the whole compiler (board #6100)', () => {
+  const I = [0, 1, -1, -5, 2147483647, -2147483648, 123456789].map((n) => [n])
+
+  it('`>>>` is never negative, however it is used', async () => {
+    for (const body of [
+      'return n >>> 0',
+      'return n >>> 32',
+      'return n >>> k',
+      'return n >>> 7',
+      'return (n >>> 0) / 4294967296',
+      'let h = n >>> 0\n  return h + 1',
+      'let h = 0\n  h = n >>> 0\n  return h',
+      'let h = 1.5\n  h += n >>> 0\n  return h',
+      'if ((n >>> 0) > 5) { return 1.0 }\n  return 0.0',
+      'return Math.max(n >>> 0, 3)',
+      'return a > 0 ? n >>> 0 : 1',
+      'xs[0] = n >>> 0\n  return xs[0]',
+      'return -(n >>> 0) + 0.0',
+      'return (n ^ (n >>> 15)) + 0.0',
+      'return ((n >>> 0) | (n >>> k)) + 0.0',
+      'return ((n >>> 0) >> 3) + 0.0',
+      'return (n >>> 0) >>> 0',
+      'return ~(n >>> 0) + 0.0',
+    ])
+      await same(
+        'n: i32, k: i32, a: f64, xs: Float64Array',
+        body,
+        ...I.flatMap(([n]) => [0, 1, 31, 32].map((k) => [n, k, 1, F([0])]))
+      )
+    // a small shift always fits an i32, so it stays one; what doesn't fit throws
+    const { f, g } = await load(`wasm function f(n: i32): i32 { return n >>> 1 }
+wasm function g(n: i32): i32 { let h: i32 = n >>> 0
+  return h }`)
+    expect(f(-1)).toBe(2147483647)
+    expect(g(7)).toBe(7)
+    expect(() => g(-1)).toThrow(WebAssembly.RuntimeError)
+  })
+
+  it('a constant shifted is the same in the file and in a kernel', async () => {
+    const m = await loadFile(`const A = -1 >>> 0
+export function f(n: i32): f64 { return A - (n >>> 0) }`)
+    expect(m.f(-1)).toBe(0)
+  })
+
+  it('a select works out its mask first', async () => {
+    const m = await load(`wasm function put(xs: Float32Array): f32 { xs[0] = 9
+  return 1.0 }
+wasm function f(xs: Float32Array): f64 {
+  let r = f32x4_select(f32x4_eq(f32x4_load(xs, 0), f32x4_splat(0)), f32x4_splat(put(xs)), f32x4_splat(2))
+  return f32x4_extract_lane(r, 0) }
+wasm function g(x: f64): f64 {
+  let r = f64x2_select(f64x2_eq(f64x2_splat(x), f64x2_splat(0)), f64x2_splat(1), f64x2_splat(x = 5))
+  return f64x2_extract_lane(r, 0) * 10 + x }`)
+    expect(m.f(new Float32Array(4))).toBe(1)
+    expect(m.g(0)).toBe(15)
+  })
+
+  it('what a kernel that returns nothing gives can’t be used', async () => {
+    const text = (
+      body: string
+    ) => `wasm function v(xs: Float32Array) { xs[0] += 1 }
+wasm function f(xs: Float32Array): f64 { ${body} }`
+    for (const body of [
+      'let a = v(xs)\n  return a',
+      'return v(xs)',
+      'return 1 + v(xs)',
+      'if (v(xs)) { return 1.0 }\n  return 0.0',
+      'return (1, v(xs))',
+      'return f32x4_store(xs, 0, f32x4_splat(1))',
+    ])
+      expect(refusal(text(body))).toMatch(/gives nothing/)
+    const { f } = await load(
+      text(`v(xs)
+  xs[0] > 0 ? v(xs) : v(xs)
+  xs[0] > 0 && v(xs)
+  v(xs), v(xs)
+  for (v(xs); xs[0] < 8; v(xs)) {}
+  return (v(xs), xs[0])`)
+    )
+    expect(f(new Float32Array(4))).toBe(9)
+  })
+
+  it('no variable of the compiler’s own has a name a kernel can use', async () => {
+    const text = (name: string) =>
+      `wasm function f(x: f64, ${name}: f64, xs: Float64Array): f64 {
+  if (x > 0) { let y = x && 7.5
+  xs[0] += 1
+  return ${name} + y }
+  return 0.0 }`
+    for (const kind of ['kept', 'at', 'stored'])
+      for (let i = 0; i < 8; i++) {
+        const { f } = await load(text(`__${kind}_${i}`))
+        expect(f(1, 100, F([1]))).toBe(107.5)
+      }
+  })
+
+  it('`Math[floor]` is not `Math.floor`', () => {
+    expect(
+      refusal('wasm function f(floor: f64): f64 { return Math[floor](2.5) }')
+    ).toMatch(/call/)
   })
 })

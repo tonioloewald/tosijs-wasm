@@ -5,6 +5,7 @@
  * kernel, so that their real ones can be run here as they are. This package's own way is src/read.ts, and this
  * isn't shipped.
  */
+import { afterAll } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -28,9 +29,13 @@ export const loadFile = (text: string, more?: ModuleOptions): Promise<any> => {
 }
 
 const folders: string[] = []
-process.on('exit', () =>
-  folders.forEach((dir) => rmSync(dir, { recursive: true, force: true }))
-)
+// `process.on('exit')` never comes in `bun test`
+if (process.env.NODE_ENV === 'test')
+  afterAll(() =>
+    folders
+      .splice(0)
+      .forEach((dir) => rmSync(dir, { recursive: true, force: true }))
+  )
 /** A file of kernels with its module beside it, as in a project: what `checkKernels` is given. */
 export async function beside(
   text: string

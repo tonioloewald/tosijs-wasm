@@ -11,7 +11,7 @@
 > voice concerns, flag inconsistencies, and suggest improvements as you work. Continuous
 > improvement is the goal — see the repo's `CONTRIBUTING.md`.
 
-This repo's specifics are in [`CLAUDE.md`](CLAUDE.md): what is decided, what is not built yet, how to work here, commands.
+This repo's specifics are in [`CLAUDE.md`](CLAUDE.md): what is decided, how to work here, commands.
 
 Open work lives on the **Virta board**.
 
