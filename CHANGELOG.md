@@ -8,7 +8,8 @@ Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, s
 
 - **`tosijs-wasm --watch -- vite`** runs your dev server, whichever it is, and writes a module again whenever its kernels
   change.
-- **A page to start with**: two kernels to edit and run, each beside its JavaScript.
+- **A page to start with**: two kernels to edit and run, each beside its JavaScript. And a new example, colliding
+  galaxies.
 - **`%=` and the bitwise assignments**: `h ^= h >>> 16`.
 - **When an operator needs an `i32`, it says what made the variable an `f64`**, such as an `n >>> 0` further up, and what to
   write there.

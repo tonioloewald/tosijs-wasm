@@ -13,9 +13,9 @@ dependency (acorn), and what it writes imports nothing.
 **Start here:** [two kernels to edit and run](https://wasm.tosijs.net/getting-started/) in the page, each beside its
 JavaScript.
 
-**See it work hard:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars, and
-[vector search](https://wasm.tosijs.net/vector-search/). Both compile their kernels in the page, and you can
-edit them.
+**See it work hard:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars,
+[colliding galaxies](https://wasm.tosijs.net/galaxies/) and [vector search](https://wasm.tosijs.net/vector-search/). They
+compile their kernels in the page, and you can edit them.
 
 ## What it is for
 

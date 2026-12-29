@@ -116,3 +116,34 @@ it('the water moves as JavaScript moves it', async () => {
   expect(c.some((x) => Math.abs(x) > 0.01)).toBe(true)
   a.forEach((x, i) => expect(Math.abs(x - c[i])).toBeLessThan(1e-4))
 })
+
+it('the galaxies move as JavaScript moves them', async () => {
+  const { step, stepJS } = await example(
+    'examples/galaxies',
+    'const canvas =',
+    ['step', 'stepJS']
+  )
+  const n = 40
+  const start = Array.from({ length: 7 }, (_, k) =>
+    Float32Array.from({ length: n }, () =>
+      k === 6 ? random() * 50 : random() * 40 - 20
+    )
+  )
+  const mine = start.map((values) => values.slice())
+  const theirs = start.map((values) => values.slice())
+  for (let i = 0; i < 20; i++) {
+    step(...mine, n, 0.01, 6)
+    stepJS(...theirs, n, 0.01, 6)
+  }
+  theirs.forEach((values, k) =>
+    values.forEach((value, i) =>
+      expect(Math.abs(mine[k][i] - value)).toBeLessThan(1e-3)
+    )
+  )
+  // they did pull: with no pull each would have gone straight on
+  expect(
+    theirs[0].some(
+      (x, i) => Math.abs(x - start[0][i] - start[3][i] * 0.2) > 0.01
+    )
+  ).toBe(true)
+})
