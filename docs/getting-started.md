@@ -81,7 +81,7 @@ number. [What its numbers mean](https://wasm.tosijs.net/kernels/#what-its-number
 ## One that earns its place: water
 
 A pond of some hundred thousand cells. Four times a frame, each moves according to the four round it. The kernel does four cells at a
-time. Tap the water.
+time. Tap the water, and make it full size: that is millions of cells, and still smooth.
 
 ```html
 <div class="bar">
@@ -97,6 +97,7 @@ import { load } from 'tosijs-wasm/demo'
 
 const STEPS = 4 // a frame: more is faster water
 const FADE = 0.996
+const MOST = 6000000 // cells, on a very large screen
 const LIGHT = 30 // degrees: 0 is from the left, 90 from the top
 
 const { ripple, space } = await load(`
@@ -127,19 +128,7 @@ function rippleJS(now, before, w, h, fade) {
 const toggle = preview.querySelector('input')
 const canvas = preview.querySelector('canvas')
 
-// Two cells to a pixel each way. The edge stays still, and the cells between are a multiple of four.
-const box = canvas.getBoundingClientRect()
-const w = Math.max(16, Math.round(box.width / 2)) * 4 + 2
-const h = Math.max(16, Math.round(box.height * 2)) + 2
-canvas.width = w
-canvas.height = h
-
-// The kernel's two are in its own memory, so that nothing is copied.
-const room = space()
-const pond = {
-  kernel: [1, 2].map(() => room.buffer(Float32Array, w * h)),
-  js: [1, 2].map(() => new Float32Array(w * h)),
-}
+let w, h, room, pond, picture, pixels
 let by = 'kernel'
 let times = []
 toggle.addEventListener('change', () => {
@@ -148,6 +137,37 @@ toggle.addEventListener('change', () => {
   by = next
   times = []
 })
+
+// Makes the pond as large as its place in the page, and keeps the waves that are in it.
+function fit() {
+  const { width, height } = canvas.getBoundingClientRect()
+  if (!width || !height) return
+  const fine = Math.min(2, Math.sqrt(MOST / (width * height))) // cells to a pixel, each way
+  // The edge stays still, and the cells between are a multiple of four.
+  const wide = Math.max(4, Math.floor((width * fine) / 4)) * 4 + 2
+  const high = Math.max(16, Math.floor(height * fine)) + 2
+  if (wide === w && high === h) return
+
+  const old = pond?.[by].map((water) => water.slice())
+  const [oldW, oldH] = [w, h]
+  canvas.width = w = wide
+  canvas.height = h = high
+  room?.free()
+  room = space()
+  pond = {
+    // in the kernel's own memory, so that nothing is copied
+    kernel: [1, 2].map(() => room.buffer(Float32Array, w * h)),
+    js: [1, 2].map(() => new Float32Array(w * h)),
+  }
+  old?.forEach((water, i) => {
+    for (let y = 0; y < Math.min(h, oldH) - 1; y++)
+      pond[by][i].set(water.subarray(y * oldW, y * oldW + Math.min(w, oldW) - 1), y * w)
+  })
+  picture = new ImageData(w, h)
+  pixels = new Int32Array(picture.data.buffer).fill(STILL)
+  times = []
+  for (const time of preview.querySelectorAll('b')) time.textContent = '–'
+}
 
 function drop(x, y, size = 24) {
   for (let dy = -size; dy <= size; dy++)
@@ -159,24 +179,27 @@ function drop(x, y, size = 24) {
     }
 }
 canvas.addEventListener('pointerdown', (event) => {
+  if (!pond) return
   const { left, top, width, height } = canvas.getBoundingClientRect()
   drop(((event.clientX - left) / width) * w, ((event.clientY - top) / height) * h)
 })
 
 const context = canvas.getContext('2d')
-const picture = context.createImageData(w, h)
-const pixels = new Uint32Array(picture.data.buffer)
-pixels.fill(0xffa03069) // still water, also in the top row, which has none above it
+const STILL = 0xffa03069 | 0 // our purple: opaque, blue, green, red
+const LIGHTER = 0x010101 // one more of each colour
 const across = Math.cos((LIGHT * Math.PI) / 180) * 1000
 const down = Math.sin((LIGHT * Math.PI) / 180) * 1000
 let frames = 0
 let last = 0
 function frame(now) {
-  if (!canvas.isConnected) return room.free()
+  if (!canvas.isConnected) return room?.free()
   requestAnimationFrame(frame)
   if (now - last < 12) return // a fast screen would hurry the water
   last = now
-  if (frames++ % 120 === 0) drop(Math.random() * w, Math.random() * h)
+  fit()
+  if (!pond) return
+  // The larger the pond, the more it rains.
+  if (frames++ % Math.ceil(8e7 / (w * h)) === 0) drop(Math.random() * w, Math.random() * h)
   const move = by === 'kernel' ? ripple : rippleJS
   const start = performance.now()
   for (let i = 0; i < STEPS; i++) {
@@ -197,7 +220,7 @@ function frame(now) {
   for (let i = w; i < water.length; i++) {
     const slope = (water[i] - water[i - 1]) * across + (water[i] - water[i - w]) * down
     const light = Math.max(-45, Math.min(90, slope))
-    pixels[i] = (255 << 24) | ((160 + light) << 16) | ((48 + light) << 8) | (105 + light)
+    pixels[i] = STILL + Math.trunc(light) * LIGHTER
   }
   context.putImageData(picture, 0, 0)
 }
