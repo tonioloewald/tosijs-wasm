@@ -2,7 +2,9 @@
 
 # Changelog
 
-## Not released yet
+## [0.2.0] - 2026-12-29
+
+Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, so `--check` fails until you do.
 
 - **`tosijs-wasm --watch -- vite`** runs your dev server, whichever it is, and writes a module again whenever its kernels
   change.
@@ -13,8 +15,8 @@
 - **`Infinity` and `NaN`**, also in a constant of the file.
 - **`%` and the bitwise operators take any number that can only be whole**: `Math.min(4, n) % 3`. They wanted an
   `i32`, though the guide said otherwise. One past 32 bits throws.
-- **A kernel can be called `start`, `release`, `memory` and so on.** The module's own names start with a `$` now, and
-  an exported constant can't.
+- **A kernel can be called `start`, `release`, `memory` and so on.** The module's own names start with a `$` now.
+  **BREAKING:** so an exported constant can't start with one.
 - **`xs.length` says what to write instead**, and the guide has a loop by fours for any length.
 
 ## [0.1.0] - 2026-12-29

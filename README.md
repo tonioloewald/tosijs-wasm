@@ -6,7 +6,7 @@ Write a small function over typed arrays beside the TypeScript that uses it, and
 four numbers at a time if you want it. There is no toolchain to install: it brings one small
 dependency (acorn), and what it writes imports nothing.
 
-> **It is new.** 0.1 is the first release, so what it offers may still change; the
+> **It is new.** Until 1.0, what it offers may still change; the
 > [changelog](https://wasm.tosijs.net/CHANGELOG/) says how. The compiler comes from
 > [tjs-lang](https://www.npmjs.com/package/tjs-lang).
 
