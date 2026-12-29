@@ -8,6 +8,8 @@
 - **`Infinity` and `NaN`**, also in a constant of the file.
 - **`%` and the bitwise operators take any number that can only be whole**: `Math.min(4, n) % 3`. They wanted an
   `i32`, though the guide said otherwise. One past 32 bits throws.
+- **A kernel can be called `start`, `release`, `memory` and so on.** The module's own names start with a `$` now, and
+  an exported constant can't.
 - **`xs.length` says what to write instead**, and the guide has a loop by fours for any length.
 
 ## [0.1.0] - 2026-12-29

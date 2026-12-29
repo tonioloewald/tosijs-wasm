@@ -164,7 +164,7 @@ export function f(xs: Float32Array, A: f64): f64 { return xs[A] }`)
       ['const A: f23 = 1', /`f23`, and a constant is/],
       ['const A = ', /can't be read/],
       ['const f = 1', /`f` is declared twice/],
-      ['export const ready = 1', /two exports are called `ready`/],
+      ['export const ready = 1', /a `ready` of its own/],
     ] as const)
       expect(whyNot(text + f), text).toMatch(why)
     expect(whyNot('const A = 1\nexport function f(): void { A = 2 }')).toMatch(

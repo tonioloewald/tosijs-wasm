@@ -250,7 +250,64 @@ wasm function single(xs: Float32Array): f64 { return xs[0] }`)
       expect(
         () => writeModule([{ id: name, name, params: [], body: '' }]),
         name
-      ).toThrow(/two exports are called/)
+      ).toThrow(/of its own/)
+  })
+
+  it('its own names all start with a $, so that a kernel can have any other', async () => {
+    const id = (name: string) => ({
+      id: name,
+      name,
+      params: ['xs: Float32Array', 'n: i32'],
+      body: 'xs[n] = 1',
+    })
+    const text = writeModule([id('f')], { constants: { X: 1 } })
+    const own = [
+      ...text.matchAll(
+        /^(?:export )?(?:const|let|function|interface|type|class) ([\w$]+)/gm
+      ),
+    ].map((m) => m[1])
+    const open = [
+      'f',
+      'X',
+      'ready',
+      'space',
+      'buffer',
+      'Space',
+      'TypedArray',
+      'ArrayType',
+    ]
+    expect(own.filter((name) => !name.startsWith('$')).sort()).toEqual(
+      open.sort()
+    )
+    for (const name of open.slice().filter((n) => n !== 'f' && n !== 'X'))
+      expect(() => writeModule([id(name)]), name).toThrow(/of its own/)
+
+    const words = [
+      'start',
+      'claim',
+      'release',
+      'overlap',
+      'memory',
+      'compute',
+      'places',
+      'sharesKept',
+      'Block',
+      'imports',
+    ]
+    const m = await loadWith(words.map(id))
+    for (const name of words) {
+      const xs = new Float32Array(3)
+      m[name](xs, 1)
+      expect([...xs], name).toEqual([0, 1, 0])
+    }
+    const room = m.space()
+    const kept = room.keep(new Float32Array(2))
+    m.release(kept, 0)
+    expect(kept[0]).toBe(1)
+    room.free()
+    expect(() => writeModule([id('f')], { constants: { $memory: 1 } })).toThrow(
+      /start with a \$/
+    )
   })
 
   it('a very large file of kernels compiles', async () => {

@@ -44,18 +44,26 @@ export function writeModule(
   if (!Number.isInteger(memory) || memory <= 0 || memory > MOST)
     throw wrong(`memory is a number of bytes from 1 to ${MOST}, not ${memory}`)
   const names = new Set<string>()
+  const check = (name: string, what: string) => {
+    if (RESERVED.has(name))
+      throw wrong(
+        `the module written has or uses a \`${name}\` of its own: rename the ${what}`
+      )
+    if (names.has(name))
+      throw wrong(`two exports are called \`${name}\`: rename the ${what}`)
+  }
   for (const { name, id } of kernels) {
     if (!name || !/^[A-Za-z_][\w$]*$/.test(name))
       throw wrong(`kernel ${id} needs a name to be exported by`)
-    if (RESERVED.has(name) || names.has(name))
-      throw wrong(`two exports are called \`${name}\`: rename the kernel`)
+    check(name, 'kernel')
     names.add(name)
   }
   for (const name of Object.keys(constants)) {
     if (!/^[A-Za-z_$][\w$]*$/.test(name))
       throw wrong(`a constant can't be called \`${name}\``)
-    if (RESERVED.has(name) || names.has(name))
-      throw wrong(`two exports are called \`${name}\`: rename the constant`)
+    if (name.startsWith('$'))
+      throw wrong(`\`${name}\`: an exported constant can't start with a $`)
+    check(name, 'constant')
   }
   if (kernels.every((k) => k.internal)) throw wrong('no kernel is exported')
   const compiled = compileKernels(kernels)
@@ -121,7 +129,7 @@ ${whole}  ${back}$kernel('${name}', '${exportName}')(${list})
         writes.length === 0
           ? 'Only reads its arrays.'
           : `Writes ${writes.map((w) => `\`${w}\``).join(', ')}.`
-      return `const $takes${i}: readonly (Take | null)[] = [
+      return `const $takes${i}: readonly ($Take | null)[] = [
   ${takes.join(',\n  ')},
 ]
 ${about(comment, says)}export function ${name}(${signature}): ${returns} {
@@ -140,7 +148,7 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
     })
     .join('')
   return `${head(from)}
-const BYTES =
+const $BYTES =
   '${base64}'
 ${arrays ? memoryOf(bytes) : NO_MEMORY}
 ${START}${wholes ? NOT_WHOLE : ''}
@@ -149,13 +157,12 @@ ${numbers}${exported.join('\n\n')}
 `
 }
 
-/** Names the module itself declares, or uses. */
+/** The names a module exports, and the globals it uses. Its other names start with a $. */
 const RESERVED = new Set(
   (
-    'BYTES MEMORY_BYTES memory memoryFailure imports compute failure ready start taken claim release ' +
-    'places placeIn copyBack overlap KINDS always space buffer Space TypedArray ArrayType Take Placed Place ' +
-    'Block WebAssembly atob WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
-    'ArrayBuffer Array Number String Set Function keeping undefined ' +
+    'ready space buffer Space TypedArray ArrayType ' +
+    'WebAssembly atob WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
+    'ArrayBuffer Array Number String Set Function undefined ' +
     ARRAY_TYPES.join(' ')
   ).split(' ')
 )
@@ -183,64 +190,64 @@ function about(comment?: string, says?: string): string {
   return `/**\n${lines.map((l) => ` * ${l}`.trimEnd()).join('\n')}\n */\n`
 }
 
-const NO_MEMORY = `const imports: WebAssembly.Imports = {}
-const memoryFailure: unknown = undefined`
+const NO_MEMORY = `const $imports: WebAssembly.Imports = {}
+const $memoryFailure: unknown = undefined`
 
-const memoryOf = (bytes: number) => `const MEMORY_BYTES = ${bytes}
-let memoryFailure: unknown
+const memoryOf = (bytes: number) => `const $MEMORY_BYTES = ${bytes}
+let $memoryFailure: unknown
 /** None where there is no WebAssembly, or not this much room: a space then makes ordinary arrays. */
-const memory: WebAssembly.Memory | undefined = (() => {
-  const pages = MEMORY_BYTES / 65536
+const $memory: WebAssembly.Memory | undefined = (() => {
+  const pages = $MEMORY_BYTES / 65536
   try {
     return new WebAssembly.Memory({ initial: pages, maximum: pages })
   } catch (e) {
-    memoryFailure = e
+    $memoryFailure = e
     return undefined
   }
 })()
-const imports: WebAssembly.Imports = memory ? { env: { memory } } : {}`
+const $imports: WebAssembly.Imports = $memory ? { env: { memory: $memory } } : {}`
 
 // The first try is synchronous, so a kernel can be called as soon as it is imported. A browser's
 // main thread refuses that for a large module, and an engine with no compiler to spare can throw
 // from either call (tosijs-ui saw it in Firefox), so both are guarded.
-const START = `let compute: Record<string, (...args: number[]) => number> | undefined
-let failure: unknown
+const START = `let $compute: Record<string, (...args: number[]) => number> | undefined
+let $failure: unknown
 
 /**
  * Resolves when the kernels can be called, which is usually at once. Rejects, saying why, where they
  * never can be: no WebAssembly, or a page whose security policy forbids it.
  */
-export const ready: Promise<void> = start()
-ready.catch((e) => (failure = e))
+export const ready: Promise<void> = $start()
+ready.catch((e) => ($failure = e))
 
-function start(): Promise<void> {
-  if (memoryFailure !== undefined) {
-    failure = memoryFailure
-    return Promise.reject(memoryFailure)
+function $start(): Promise<void> {
+  if ($memoryFailure !== undefined) {
+    $failure = $memoryFailure
+    return Promise.reject($memoryFailure)
   }
   const use = (instance: WebAssembly.Instance) => {
-    compute = instance.exports as unknown as typeof compute
+    $compute = instance.exports as unknown as typeof $compute
   }
-  const bytes = Uint8Array.from(atob(BYTES), (c) => c.charCodeAt(0))
+  const bytes = Uint8Array.from(atob($BYTES), (c) => c.charCodeAt(0))
   try {
-    use(new WebAssembly.Instance(new WebAssembly.Module(bytes), imports))
+    use(new WebAssembly.Instance(new WebAssembly.Module(bytes), $imports))
     return Promise.resolve()
   } catch {
     try {
-      return WebAssembly.instantiate(bytes, imports).then((made) =>
+      return WebAssembly.instantiate(bytes, $imports).then((made) =>
         use(made.instance)
       )
     } catch (e) {
-      failure = e
+      $failure = e
       return Promise.reject(e)
     }
   }
 }
 
 function $kernel(name: string, exported: string) {
-  if (compute) return compute[exported]!
-  if (failure !== undefined)
-    throw new Error(\`'\${name}' can't run here: \${failure}\`)
+  if ($compute) return $compute[exported]!
+  if ($failure !== undefined)
+    throw new Error(\`'\${name}' can't run here: \${$failure}\`)
   throw new Error(\`'\${name}' isn't ready: await \\\`ready\\\` first\`)
 }
 `
@@ -268,18 +275,18 @@ interface ArrayType<T> {
   new (from: ArrayLike<number>): T
 }
 /** A part of the memory that is in use. */
-interface Block {
+interface $Block {
   at: number
   size: number
 }
 /** How a kernel takes an array. */
-interface Take {
+interface $Take {
   param: string
   Type: ArrayType<TypedArray>
   writes: boolean
 }
 /** Where an array that stays between calls is. */
-interface Place {
+interface $Place {
   at: number
   Type: unknown
   /** The kernels' copy of an array of yours, or nothing for one that is itself in there. */
@@ -287,13 +294,13 @@ interface Place {
   freed?: boolean
 }
 /** An array of the call that is being made. */
-interface Placed {
-  how: Take
+interface $Placed {
+  how: $Take
   given: TypedArray
   at: number
   /** the copy made for this call, and its room */
   copy?: TypedArray
-  block?: Block
+  block?: $Block
 }
 
 /** Arrays that stay in the kernels' memory until the space is freed. */
@@ -315,12 +322,12 @@ export interface Space {
 }
 
 /** What is in use, in order of address. */
-const taken: Block[] = []
+const $taken: $Block[] = []
 /** Every array that stays, whichever space it is in. */
-const places = new WeakMap<object, Place>()
+const $places = new WeakMap<object, $Place>()
 /** The arrays of yours that are kept. */
-const keeping = new Set<TypedArray>()
-const KINDS = [
+const $keeping = new Set<TypedArray>()
+const $KINDS = [
   Float32Array,
   Float64Array,
   Int8Array,
@@ -331,37 +338,37 @@ const KINDS = [
 ] as unknown as readonly (ArrayType<TypedArray> & Function)[]
 
 /** The first free room of this size. */
-function claim(bytes: number, what: string): Block {
+function $claim(bytes: number, what: string): $Block {
   const size = Math.max(16, Math.ceil(bytes / 16) * 16)
   let at = 0
   let i = 0
   let largest = 0
-  for (; i < taken.length; i++) {
-    const next = taken[i]!
+  for (; i < $taken.length; i++) {
+    const next = $taken[i]!
     if (next.at - at >= size) break
     largest = Math.max(largest, next.at - at)
     at = next.at + next.size
   }
-  if (i === taken.length && !(at + size <= MEMORY_BYTES))
+  if (i === $taken.length && !(at + size <= $MEMORY_BYTES))
     throw new RangeError(
       \`no room for \${what}: \${bytes} bytes, and the largest free piece is \${Math.max(
         largest,
-        MEMORY_BYTES - at
-      )} of \${MEMORY_BYTES}\`
+        $MEMORY_BYTES - at
+      )} of \${$MEMORY_BYTES}\`
     )
   const block = { at, size }
-  taken.splice(i, 0, block)
+  $taken.splice(i, 0, block)
   return block
 }
 
-function release(block: Block): void {
-  taken.splice(taken.indexOf(block), 1)
+function $release(block: $Block): void {
+  $taken.splice($taken.indexOf(block), 1)
 }
 
 /** Room for arrays that belong together, such as those of one body. Free it when that goes. */
 export function space(): Space {
-  const blocks: Block[] = []
-  const buffers: Place[] = []
+  const blocks: $Block[] = []
+  const buffers: $Place[] = []
   const kept: TypedArray[] = []
   let freed = false
   const live = () => {
@@ -373,70 +380,70 @@ export function space(): Space {
       if (!Number.isInteger(length) || length < 0)
         throw new RangeError(\`a buffer can't have a length of \${length}\`)
       const size = length * Type.BYTES_PER_ELEMENT
-      if (!memory) return new Type(new ArrayBuffer(size), 0, length)
-      const block = claim(size, 'a buffer')
+      if (!$memory) return new Type(new ArrayBuffer(size), 0, length)
+      const block = $claim(size, 'a buffer')
       blocks.push(block)
-      const made = new Type(memory.buffer, block.at, length)
+      const made = new Type($memory.buffer, block.at, length)
       made.fill(0) // the room may have been used before
-      const place: Place = { at: block.at, Type }
+      const place: $Place = { at: block.at, Type }
       buffers.push(place)
-      places.set(made, place)
+      $places.set(made, place)
       return made
     },
     keep(array) {
       live()
-      const Type = KINDS.find((Kind) => (array as unknown) instanceof Kind)
+      const Type = $KINDS.find((Kind) => (array as unknown) instanceof Kind)
       if (!Type)
         throw new TypeError(\`only an array a kernel can take can be kept\`)
-      if (!memory) return array
-      if (places.has(array) || array.buffer === memory.buffer)
+      if (!$memory) return array
+      if ($places.has(array) || array.buffer === $memory.buffer)
         throw new Error(
           "this array is in the kernels' memory already, so it can't be kept"
         )
-      if (sharesKept(array))
+      if ($sharesKept(array))
         throw new Error(
           "this array shares memory with one that is kept, so it can't be kept too"
         )
-      const block = claim(array.byteLength, 'an array to keep')
+      const block = $claim(array.byteLength, 'an array to keep')
       blocks.push(block)
-      const copy = new Type(memory.buffer, block.at, array.length)
+      const copy = new Type($memory.buffer, block.at, array.length)
       copy.set(array)
-      places.set(array, { at: block.at, Type, copy })
+      $places.set(array, { at: block.at, Type, copy })
       kept.push(array)
-      keeping.add(array)
+      $keeping.add(array)
       return array
     },
     changed(array) {
       live()
-      if (!memory) return
+      if (!$memory) return
       if (!kept.includes(array))
         throw new Error("this space doesn't keep that array")
-      places.get(array)!.copy!.set(array)
+      $places.get(array)!.copy!.set(array)
     },
     free() {
       if (freed) return
       freed = true
-      for (const block of blocks) release(block)
+      for (const block of blocks) $release(block)
       for (const place of buffers) place.freed = true
       for (const array of kept) {
-        places.delete(array)
-        keeping.delete(array)
+        $places.delete(array)
+        $keeping.delete(array)
       }
     },
   }
 }
 
-const always = space()
+const $always = space()
 /** An array in the kernels' memory for good. In a \`space\`, its room can be given back. */
 export function buffer<T extends TypedArray>(
   Type: ArrayType<T>,
   length: number
 ): T {
-  return always.buffer(Type, length)
+  return $always.buffer(Type, length)
 }
 
 /** Do two arrays share any memory outside the kernels'? */
-function overlap(a: TypedArray, b: TypedArray): boolean {
+function $overlap(a: TypedArray, b: TypedArray): boolean {
   if (a === b) return true
   return (
     ArrayBuffer.isView(a) &&
@@ -448,9 +455,9 @@ function overlap(a: TypedArray, b: TypedArray): boolean {
 }
 
 /** Does an array that isn't kept share memory with one that is? Then its copy would be left behind. */
-function sharesKept(array: TypedArray): boolean {
-  for (const kept of keeping)
-    if (kept !== array && overlap(kept, array)) return true
+function $sharesKept(array: TypedArray): boolean {
+  for (const kept of $keeping)
+    if (kept !== array && $overlap(kept, array)) return true
   return false
 }
 
@@ -458,10 +465,10 @@ function sharesKept(array: TypedArray): boolean {
  * Adds an array to the call: where it is, if it stays in the kernels' memory, or in a copy made for
  * the call.
  */
-function placeIn(
-  call: Placed[],
+function $placeIn(
+  call: $Placed[],
   name: string,
-  how: Take,
+  how: $Take,
   given: TypedArray
 ): number {
   const { param, Type, writes } = how
@@ -474,18 +481,18 @@ function placeIn(
         given === null ? 'null' : typeof given
       }\`
     )
-  const place = places.get(given)
+  const place = $places.get(given)
   if (place?.freed)
     throw new Error(
       \`'\${name}' was given '\${param}' after the space it was in was freed\`
     )
   // A view somebody made of our memory: it can't be told from one whose room was given back, and is
   // somebody else's now.
-  if (!place && given.buffer === memory!.buffer)
+  if (!place && given.buffer === $memory!.buffer)
     throw new TypeError(
       \`'\${name}' was given a part of a buffer for '\${param}': pass the buffer itself, and where to start as a number\`
     )
-  if (writes && !place && sharesKept(given))
+  if (writes && !place && $sharesKept(given))
     throw new TypeError(
       \`'\${name}' was given an array for '\${param}' that shares memory with one that is kept, and writes to it: pass the one that is kept\`
     )
@@ -497,23 +504,23 @@ function placeIn(
   // Two copies of the same memory wouldn't see what is written to the other.
   const apart = call.find(
     (o) =>
-      (writes || o.how.writes) && o.at !== found?.at && overlap(given, o.given)
+      (writes || o.how.writes) && o.at !== found?.at && $overlap(given, o.given)
   )
   if (apart)
     throw new TypeError(
       \`'\${name}' was given '\${apart.how.param}' and '\${param}' that share memory, and writes to it: pass one array for both, and where to start as numbers\`
     )
   if (found) {
-    const placed: Placed = { how, given, at: found.at }
+    const placed: $Placed = { how, given, at: found.at }
     if (found.copy) placed.copy = found.copy
     call.push(placed)
     return found.at
   }
-  const block = claim(
+  const block = $claim(
     given.length * Type.BYTES_PER_ELEMENT,
     \`the copy of '\${param}' that '\${name}' needs\`
   )
-  const copy = new Type(memory!.buffer, block.at, given.length)
+  const copy = new Type($memory!.buffer, block.at, given.length)
   call.push({ how, given, at: block.at, copy, block }) // first, so that its room is given back
   copy.set(given)
   // A whole number would be cut off or wrap round, and nobody would know.
@@ -527,7 +534,7 @@ function placeIn(
 }
 
 /** Copies what a kernel wrote back to the array it was given. */
-function copyBack({ how, given, copy }: Placed): void {
+function $copyBack({ how, given, copy }: $Placed): void {
   if (!how.writes || !copy) return
   if (given instanceof (how.Type as unknown as Function)) given.set(copy)
   else {
@@ -537,7 +544,7 @@ function copyBack({ how, given, copy }: Placed): void {
     for (let i = 0; i < given.length; i++)
       if (!Object.is(was[i], copy[i])) given[i] = copy[i]!
   }
-  const kept = places.get(given)?.copy
+  const kept = $places.get(given)?.copy
   if (kept && kept !== copy) kept.set(given)
 }
 
@@ -545,26 +552,26 @@ function copyBack({ how, given, copy }: Placed): void {
 function $run(
   name: string,
   exported: string,
-  takes: readonly (Take | null)[],
+  takes: readonly ($Take | null)[],
   given: readonly (TypedArray | number)[]
 ): number {
   const run = $kernel(name, exported)
-  const call: Placed[] = []
+  const call: $Placed[] = []
   try {
     const args = given.map((value, i) => {
       const how = takes[i]
       return how
-        ? placeIn(call, name, how, value as TypedArray)
+        ? $placeIn(call, name, how, value as TypedArray)
         : (value as number)
     })
     try {
       return run(...args)
     } finally {
       // even if it stopped half way, as JavaScript would leave them
-      call.forEach(copyBack)
+      call.forEach($copyBack)
     }
   } finally {
-    for (const { block } of call) if (block) release(block)
+    for (const { block } of call) if (block) $release(block)
   }
 }
 `
