@@ -47,11 +47,20 @@ run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.
 
 ## The command
 
-`tosijs-wasm [--check] [file or folder …]`
+`tosijs-wasm [--check | --watch] [file or folder …] [-- command]`
 
 With no file or folder, it looks through the folder it is run in, but not in `node_modules` or those that start
 with a dot. It writes a module only when it changed, and never over a file it didn't write. A mistake is
 reported as `file:line`, and it exits with 1.
+
+`--watch` goes on, and writes a module again whenever its kernels change. Give it your dev server and it runs that
+too, and ends with it, so there is nothing to remember. In `package.json`, with your own command after the `--`:
+
+```json
+"dev": "tosijs-wasm --watch -- vite"
+```
+
+A mistake in a kernel is reported there, and the module stays as it was until you put it right.
 
 **Run it again after you upgrade tosijs-wasm.** A module you committed has the old compiler's work in it, and
 keeps it until then.

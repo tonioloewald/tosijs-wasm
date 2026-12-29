@@ -4,6 +4,8 @@
 
 ## Not released yet
 
+- **`tosijs-wasm --watch -- vite`** runs your dev server, whichever it is, and writes a module again whenever its kernels
+  change.
 - **A page to start with**: two kernels to edit and run, each beside its JavaScript.
 - **`%=` and the bitwise assignments**: `h ^= h >>> 16`.
 - **`Infinity` and `NaN`**, also in a constant of the file.

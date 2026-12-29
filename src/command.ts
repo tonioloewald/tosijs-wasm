@@ -11,13 +11,15 @@ import { join, relative, resolve } from 'node:path'
 import { KernelError, WRITTEN, writeModule } from './module.js'
 import { readKernels } from './read.js'
 
-const HELP = `tosijs-wasm [--check] [file or folder …]
+const HELP = `tosijs-wasm [--check | --watch] [file or folder …] [-- command]
 
 Writes nearest.wasm.ts beside each nearest.kernels.ts: the kernels as WebAssembly, in a TypeScript
 module that imports nothing. Commit it. With no file or folder it looks in this one, and in all that
 are in it but node_modules and those that start with a dot.
 
   --check   writes nothing, and fails if a module is missing or not up to date: for CI
+  --watch   goes on, and writes a module again when its kernels change. With a command after --, it runs
+            that too, and ends with it: tosijs-wasm --watch -- vite
 `
 
 export const SOURCE = /\.kernels\.ts$/
@@ -39,21 +41,13 @@ export function run(
     return 2
   }
   const places = args.filter((a) => a !== '--check')
-  const files = new Set<string>()
-  for (const place of places.length ? places : ['.']) {
-    const path = resolve(cwd, place)
-    if (!existsSync(path)) {
-      say(`there is no ${place}`)
-      return 2
-    }
-    if (statSync(path).isDirectory()) for (const f of within(path)) files.add(f)
-    else if (SOURCE.test(path)) files.add(path)
-    else {
-      say(
-        `${place} is not a file of kernels: its name has to end in .kernels.ts`
-      )
-      return 2
-    }
+  let files: Set<string>
+  try {
+    files = find(places, cwd)
+  } catch (e) {
+    if (!(e instanceof PlaceError)) throw e
+    say(e.message)
+    return 2
   }
   if (files.size === 0) {
     say('there is no file that ends in .kernels.ts here')
@@ -88,6 +82,24 @@ export function run(
     }
   }
   return wrong
+}
+
+class PlaceError extends Error {}
+
+/** The files of kernels in some files and folders, or in this folder if none is given. */
+export function find(places: string[], cwd: string): Set<string> {
+  const files = new Set<string>()
+  for (const place of places.length ? places : ['.']) {
+    const path = resolve(cwd, place)
+    if (!existsSync(path)) throw new PlaceError(`there is no ${place}`)
+    if (statSync(path).isDirectory()) for (const f of within(path)) files.add(f)
+    else if (SOURCE.test(path)) files.add(path)
+    else
+      throw new PlaceError(
+        `${place} is not a file of kernels: its name has to end in .kernels.ts`
+      )
+  }
+  return files
 }
 
 /** The module that is there, if one is. git may have given it Windows' line ends. */

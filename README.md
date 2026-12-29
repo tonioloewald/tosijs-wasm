@@ -68,8 +68,14 @@ dot(a, new Float32Array(1024), 1024) // any other array is copied in for the cal
 body.free() // gives the room back
 ```
 
-Run it again when you change a kernel or upgrade tosijs-wasm. In CI, `tosijs-wasm --check` fails if you
-didn't.
+**Or have it run by itself:** put it in front of your dev server in `package.json`, whichever that is, and a module is
+written again whenever you save its kernels.
+
+```json
+"dev": "tosijs-wasm --watch -- vite"
+```
+
+In CI, `tosijs-wasm --check` fails if a module is out of date, as it can be after an upgrade of tosijs-wasm.
 
 **4. Say what it must agree with.** A kernel that returns `Checked<f64, typeof dotPlain, 0.001>` names its
 JavaScript and how close it has to be, and `checkKernels` compares the two in a test

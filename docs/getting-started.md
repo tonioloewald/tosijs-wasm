@@ -80,7 +80,7 @@ number. [What its numbers mean](https://wasm.tosijs.net/kernels/#what-its-number
 
 ## One that earns its place: water
 
-A pond of a hundred thousand cells or so. Eight times a frame, each moves according to the four round it. The kernel does four cells at a
+A pond of some hundred thousand cells. Four times a frame, each moves according to the four round it. The kernel does four cells at a
 time. Tap the water.
 
 ```html
@@ -95,7 +95,7 @@ time. Tap the water.
 ```js
 import { load } from 'tosijs-wasm/demo'
 
-const STEPS = 8 // a frame
+const STEPS = 4 // a frame: more is faster water
 const FADE = 0.996
 
 const { ripple, space } = await load(`
@@ -126,10 +126,10 @@ function rippleJS(now, before, w, h, fade) {
 const toggle = preview.querySelector('input')
 const canvas = preview.querySelector('canvas')
 
-// Its edge stays still, and the cells between are a multiple of four.
+// Two cells to a pixel each way. The edge stays still, and the cells between are a multiple of four.
 const box = canvas.getBoundingClientRect()
-const w = Math.max(16, Math.round(box.width / 4)) * 4 + 2
-const h = Math.max(16, Math.round(box.height)) + 2
+const w = Math.max(16, Math.round(box.width / 2)) * 4 + 2
+const h = Math.max(16, Math.round(box.height * 2)) + 2
 canvas.width = w
 canvas.height = h
 
@@ -148,7 +148,7 @@ toggle.addEventListener('change', () => {
   times = []
 })
 
-function drop(x, y, size = 12) {
+function drop(x, y, size = 24) {
   for (let dy = -size; dy <= size; dy++)
     for (let dx = -size; dx <= size; dx++) {
       const [i, j] = [Math.round(x) + dx, Math.round(y) + dy]
@@ -166,9 +166,13 @@ const context = canvas.getContext('2d')
 const picture = context.createImageData(w, h)
 const pixels = new Uint32Array(picture.data.buffer)
 let frames = 0
-function frame() {
+let last = 0
+function frame(now) {
   if (!canvas.isConnected) return room.free()
-  if (frames++ % 90 === 0) drop(Math.random() * w, Math.random() * h)
+  requestAnimationFrame(frame)
+  if (now - last < 12) return // a fast screen would hurry the water
+  last = now
+  if (frames++ % 120 === 0) drop(Math.random() * w, Math.random() * h)
   const move = by === 'kernel' ? ripple : rippleJS
   const start = performance.now()
   for (let i = 0; i < STEPS; i++) {
@@ -184,14 +188,13 @@ function frame() {
     times = []
   }
 
-  // light from the left: a slope towards it is bright
+  // Light from the left: a slope towards it is bright.
   const water = pond[by][0]
   for (let i = 1; i < water.length; i++) {
-    const light = Math.max(-60, Math.min(90, (water[i] - water[i - 1]) * 500))
-    pixels[i] = (255 << 24) | ((165 + light) << 16) | ((105 + light) << 8) | (60 + light)
+    const light = Math.max(-45, Math.min(90, (water[i] - water[i - 1]) * 1000))
+    pixels[i] = (255 << 24) | ((160 + light) << 16) | ((48 + light) << 8) | (105 + light)
   }
   context.putImageData(picture, 0, 0)
-  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
 ```
@@ -237,7 +240,14 @@ Save a kernel from above as `fib.kernels.ts`, with this as its first line, so th
 import type { f32, f64, i32 } from 'tosijs-wasm/kernel'
 ```
 
-Run `npx tosijs-wasm`. It writes `fib.wasm.ts` beside it, which imports nothing. Commit both, and call it:
+Put `tosijs-wasm --watch --` in front of your dev server in `package.json`, whichever that is:
+
+```json
+"dev": "tosijs-wasm --watch -- vite"
+```
+
+Whenever you save the kernels, it writes `fib.wasm.ts` beside them, which imports nothing. (`npx tosijs-wasm` does it once.)
+Commit both, and call it:
 
 ```typescript
 import { fib } from './fib.wasm'
