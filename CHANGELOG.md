@@ -4,6 +4,7 @@
 
 ## Not released yet
 
+- **A page to start with**: two kernels to edit and run, each beside its JavaScript.
 - **`%=` and the bitwise assignments**: `h ^= h >>> 16`.
 - **`Infinity` and `NaN`**, also in a constant of the file.
 - **`%` and the bitwise operators take any number that can only be whole**: `Math.min(4, n) % 3`. They wanted an

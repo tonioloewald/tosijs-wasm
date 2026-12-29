@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { loadFile } from './kernels.probe'
 
 /** What an example's code declares before `until`, where it starts to need a page. */
-async function example(name: string, until: string, wanted: string[]) {
-  const text = readFileSync(
-    join(import.meta.dir, `../docs/examples/${name}.md`),
-    'utf8'
-  )
-  const code = /```js\n([\s\S]*?)```/.exec(text)![1]
+async function example(
+  name: string,
+  until: string,
+  wanted: string[],
+  which = 0
+) {
+  const text = readFileSync(join(import.meta.dir, `../docs/${name}.md`), 'utf8')
+  const code = [...text.matchAll(/```js\n([\s\S]*?)```/g)][which][1]
   const end = code.indexOf(until)
   expect(end).toBeGreaterThan(0)
   const body = code.slice(0, end).replace(/^import .*$/m, '')
@@ -25,7 +27,7 @@ const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
 
 it('vector search finds the row JavaScript finds', async () => {
   const { search, searchJS } = await example(
-    'vector-search',
+    'examples/vector-search',
     'const button =',
     ['search', 'searchJS']
   )
@@ -47,7 +49,7 @@ it('vector search finds the row JavaScript finds', async () => {
 })
 
 it('the starfield is the same picture, but for rounding', async () => {
-  const { fly, flyJS } = await example('starfield', 'const room =', [
+  const { fly, flyJS } = await example('examples/starfield', 'const room =', [
     'fly',
     'flyJS',
   ])
@@ -77,4 +79,40 @@ it('the starfield is the same picture, but for rounding', async () => {
   const other = mine[3].filter((p, i) => p !== theirs[3][i]).length
   expect(lit).toBeGreaterThan(500)
   expect(other / lit).toBeLessThan(0.02)
+})
+
+it('fib is JavaScript\u2019s, and wraps as the page says when it is made whole', async () => {
+  const { fib, fibJS } = await example('getting-started', '// The time of', [
+    'fib',
+    'fibJS',
+  ])
+  for (let n = -1; n < 1500; n++) expect(fib(n)).toBe(fibJS(n))
+  const page = readFileSync(
+    join(import.meta.dir, '../docs/getting-started.md'),
+    'utf8'
+  )
+  const file = /load\(`([\s\S]*?)`\)/.exec(page)![1]
+  const whole = await loadFile(file.replace('0.0', '0').replace('1.0', '1'))
+  expect(whole.fib(46)).toBe(fibJS(46))
+  expect(whole.fib(47)).toBeLessThan(0)
+})
+
+it('the water moves as JavaScript moves it', async () => {
+  const { ripple, rippleJS } = await example(
+    'getting-started',
+    'preview.innerHTML',
+    ['ripple', 'rippleJS'],
+    1
+  )
+  const [w, h] = [22, 9]
+  const start = Float32Array.from({ length: w * h }, () => random() - 0.5)
+  let [a, b] = [start.slice(), new Float32Array(w * h)]
+  let [c, d] = [start.slice(), new Float32Array(w * h)]
+  for (let i = 0; i < 50; i++) {
+    ripple(a, b, w, h, 0.996)
+    rippleJS(c, d, w, h, 0.996)
+    ;[a, b, c, d] = [b, a, d, c]
+  }
+  expect(c.some((x) => Math.abs(x) > 0.01)).toBe(true)
+  a.forEach((x, i) => expect(Math.abs(x - c[i])).toBeLessThan(1e-4))
 })
