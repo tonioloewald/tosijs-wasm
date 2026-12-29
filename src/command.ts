@@ -19,7 +19,7 @@ are in it but node_modules and those that start with a dot.
   --check   writes nothing, and fails if a module is missing or not up to date: for CI
 `
 
-const SOURCE = /\.kernels\.ts$/
+export const SOURCE = /\.kernels\.ts$/
 
 /** Runs it and gives the exit code: 0, or 1 if a file is wrong, or 2 if it was asked wrongly. */
 export function run(
@@ -66,21 +66,13 @@ export function run(
     try {
       const { kernels, options } = readKernels(readFileSync(file, 'utf8'), from)
       const text = writeModule(kernels, options)
-      // git may have given it Windows' line ends
-      const was = existsSync(target)
-        ? readFileSync(target, 'utf8').replace(/\r\n/g, '\n')
-        : undefined
+      const was = moduleAt(target)
       if (was === text) say(`${to} is up to date`)
       else if (was !== undefined && !was.startsWith(WRITTEN))
         throw new KernelError(
           `${to} is there already, and tosijs-wasm didn't write it: move it, or rename ${from}`
         )
-      else if (check)
-        throw new KernelError(
-          `${to} ${
-            was === undefined ? 'is missing' : 'is not up to date'
-          }: run tosijs-wasm`
-        )
+      else if (check) throw new KernelError(outOfDate(to, was))
       else {
         writeFileSync(target, text)
         say(`wrote ${to}`)
@@ -92,6 +84,24 @@ export function run(
     }
   }
   return wrong
+}
+
+/** The module that is there, if one is. git may have given it Windows' line ends. */
+const moduleAt = (target: string): string | undefined =>
+  existsSync(target)
+    ? readFileSync(target, 'utf8').replace(/\r\n/g, '\n')
+    : undefined
+
+const outOfDate = (to: string, was: string | undefined) =>
+  `${to} ${
+    was === undefined ? 'is missing' : 'is not up to date'
+  }: run tosijs-wasm`
+
+/** What is wrong with the module beside a file of kernels, if it isn't `text`. */
+export function stale(file: string, text: string): string | undefined {
+  const target = file.replace(SOURCE, '.wasm.ts')
+  const was = moduleAt(target)
+  return was === text ? undefined : outOfDate(target, was)
 }
 
 /** The files of kernels in a folder, in order. */

@@ -52,6 +52,74 @@ reported as `file:line`, and it exits with 1.
 `--check` writes nothing and fails if a module is missing or old. It is for CI. If you use a formatter, have it
 leave `*.wasm.ts` alone, or `--check` will find the modules changed.
 
+## Checked against JavaScript
+
+A fast kernel is often another method than the JavaScript it stands for, or works in singles, so nothing says
+by itself that the two agree. A kernel can name that JavaScript, and how far from it an answer may be:
+
+```typescript
+import type { Checked, f64, i32 } from 'tosijs-wasm/kernel'
+import type { farthestPlain } from './farthest-plain'
+
+/** How far the farthest of n points is from 0, squared. `n` is a multiple of four. */
+export function farthest(
+  x: Float32Array,
+  y: Float32Array,
+  n: i32
+): Checked<f64, typeof farthestPlain, 0.0001> {
+  let most = f32x4_splat(0)
+  for (let i = 0; i < n; i += 4) {
+    const a = f32x4_load(x, i * 4)
+    const b = f32x4_load(y, i * 4)
+    most = f32x4_max(most, f32x4_add(f32x4_mul(a, a), f32x4_mul(b, b)))
+  }
+  return Math.max(
+    f32x4_extract_lane(most, 0), f32x4_extract_lane(most, 1),
+    f32x4_extract_lane(most, 2), f32x4_extract_lane(most, 3)
+  )
+}
+```
+
+`farthest-plain.ts` takes the same arguments:
+
+```typescript
+export function farthestPlain(x: Float32Array, y: Float32Array, n: number): number {
+  let most = 0
+  for (let i = 0; i < n; i++) most = Math.max(most, x[i]! ** 2 + y[i]! ** 2)
+  return most
+}
+```
+
+`Checked` is only a type, and changes nothing in the module. **The checking is done by a test**, with any test
+runner. You give the calls to try, as real as you can:
+
+```typescript
+import { test } from 'node:test'
+import { checkKernels } from 'tosijs-wasm/check'
+import * as kernels from './farthest.wasm'
+import { farthestPlain } from './farthest-plain'
+
+test('the kernels agree with their JavaScript', () => {
+  const some = () => Float32Array.from({ length: 1024 }, () => Math.random() * 2 - 1)
+  checkKernels({
+    file: new URL('./farthest.kernels.ts', import.meta.url),
+    kernels,
+    javascript: { farthestPlain },
+    calls: { farthest: [[some(), some(), 1024], [some(), some(), 4]] },
+    compare: { farthest: (_, squared) => [Math.sqrt(squared)] },
+  })
+})
+```
+
+- **It compares what is returned, and every element of every array.** Each side gets its own copies. `NaN`
+  agrees only with `NaN`.
+- **`compare` is for numbers that can't be compared as they are.** It gets the arguments after the call, and
+  the result, and gives the numbers to compare. Here the tolerance is then a distance, not a squared one. If
+  two answers are equally right, such as two triangles equally near, compare how near they are.
+- **It throws at the first call that is too far off**, with the worst number in it. Otherwise it returns the
+  largest difference for each kernel, so you can see how much room is left.
+- **What is missing fails too**: a `Checked` kernel with no calls, or a module that is older than its kernels.
+
 ## What it may contain
 
 A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this much of it:

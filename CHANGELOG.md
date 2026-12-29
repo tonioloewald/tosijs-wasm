@@ -11,6 +11,8 @@ The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compil
   `nearest.wasm.ts` beside it. `tosijs-wasm/kernel` has the types, for your editor and `tsc`.
 - **A kernel can use the number constants of its file** by name.
 - **A mistake is reported with its line.**
+- **A kernel can name the JavaScript it has to agree with, and how closely**: `Checked<f64, typeof plain, 0.001>`.
+  `checkKernels`, from `tosijs-wasm/check`, compares the two in a test.
 
 ### If you use kernels from tjs-lang
 

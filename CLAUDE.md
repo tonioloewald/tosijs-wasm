@@ -23,7 +23,7 @@ this package, so there is time to get the shape right.
 | Memory: given back, its size chosen, copied only where needed | Works (`src/memory.test.ts`) |
 | Reading a file of kernels, `x.kernels.ts` (`src/read.ts`), with its types (`src/kernel.ts`) | Works |
 | The command that writes `x.wasm.ts` beside it (`src/command.ts`) | Works |
-| Checking a kernel against its JavaScript version | Not built |
+| Checking a kernel against its JavaScript version (`Checked`, and `src/check.ts` for a test) | Works |
 | The language: `docs/kernels.md`, run against JavaScript in `src/language.test.ts` | Works |
 
 `src/kernels.probe.ts` reads tjs-lang's `wasm function` notation so that the tests can run real kernels.

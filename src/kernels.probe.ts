@@ -8,6 +8,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { run } from './command'
 import { compileKernels, type Kernel } from './compiler'
 import { writeModule, type ModuleOptions } from './module'
 import { readKernels } from './read'
@@ -24,6 +25,24 @@ const closing = (text: string, from: number, open: string, close: string) => {
 export const loadFile = (text: string, more?: ModuleOptions): Promise<any> => {
   const { kernels, options } = readKernels(text)
   return loadWith(kernels, { ...options, ...more })
+}
+
+const folders: string[] = []
+process.on('exit', () =>
+  folders.forEach((dir) => rmSync(dir, { recursive: true, force: true }))
+)
+/** A file of kernels with its module beside it, as in a project: what `checkKernels` is given. */
+export async function beside(
+  text: string
+): Promise<{ file: string; kernels: any }> {
+  const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-'))
+  folders.push(dir)
+  const file = join(dir, 'a.kernels.ts')
+  writeFileSync(file, text)
+  const said: string[] = []
+  if (run([file], dir, (line) => said.push(line)) !== 0)
+    throw new Error(said.join('\n'))
+  return { file, kernels: await import(join(dir, 'a.wasm.ts')) }
 }
 
 /** The `wasm function`s of a text. Its comments may not hold a brace. */

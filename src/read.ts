@@ -143,16 +143,38 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
         start,
         `\`${name}\` has to say what it returns: i32, f32, f64 or void`
       )
+    let type = returns!
+    let checked: Kernel['checked']
+    if (/^Checked\b/.test(type)) {
+      const said =
+        /^Checked\s*<\s*([\w$]+)\s*,\s*typeof\s+([A-Za-z_$][\w$]*)\s*,\s*([\d.][\w.+-]*)\s*,?\s*>$/.exec(
+          type
+        )
+      const within = Number(said?.[3].replace(/(?<=\d)_(?=\d)/g, ''))
+      if (!said || !Number.isFinite(within))
+        refuse(
+          start,
+          `\`${name}\`: \`${type}\` can't be read: write \`Checked<f64, typeof ${name}Plain, 0.001>\`, with the name of a function and a number`
+        )
+      if (!isExported)
+        refuse(
+          start,
+          `\`${name}\` isn't exported, so nothing can check it: check a kernel that calls it`
+        )
+      type = said![1]
+      checked = { against: said![2], within }
+    }
     const close = closing('{', '}')
     kernels.push({
       id: name,
       name,
       params,
-      returnType: returns === 'void' ? undefined : returns,
+      returnType: type === 'void' ? undefined : type,
       body: withoutBangs(text, code, at + 1, close),
       line: text.slice(0, at).split('\n').length,
       internal: !isExported,
       comment: commentIn(text.slice(before, start)),
+      checked,
     })
     at = close + 1
   }

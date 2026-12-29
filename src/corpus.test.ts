@@ -5,8 +5,17 @@
  * of a body nearest to each of thousands of points, which has to agree with its JavaScript to 0.02 mm.
  */
 import { describe, expect, it } from 'bun:test'
+import { checkKernels } from './check'
 import { compileKernels } from './compiler'
-import { corpus, kernelsIn, load, loadFile } from './kernels.probe'
+import {
+  cross,
+  dot3,
+  minus,
+  nearestPlain,
+  toTriangle,
+  type Point,
+} from './corpus/nearest-plain'
+import { beside, corpus, kernelsIn, load, loadFile } from './kernels.probe'
 
 let seed = 1
 const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
@@ -57,39 +66,6 @@ describe('resident', () => {
     })
   })
 })
-
-type Point = [number, number, number]
-const minus = (a: Point, b: Point): Point => [
-  a[0] - b[0],
-  a[1] - b[1],
-  a[2] - b[2],
-]
-const dot3 = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const cross = (a: Point, b: Point): Point => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-]
-
-/** The squared distance from a point to a triangle, the long way. */
-function toTriangle(p: Point, [A, B, C]: Point[]): number {
-  const toEdge = (from: Point, to: Point) => {
-    const e = minus(to, from)
-    const v = minus(p, from)
-    const t = Math.max(0, Math.min(1, dot3(v, e) / dot3(e, e)))
-    const d: Point = [v[0] - t * e[0], v[1] - t * e[1], v[2] - t * e[2]]
-    return dot3(d, d)
-  }
-  const n = cross(minus(B, A), minus(C, A))
-  const inside = [
-    [A, B],
-    [B, C],
-    [C, A],
-  ].every(([u, v]) => dot3(cross(n, minus(v, u)), minus(p, u)) >= 0)
-  return inside
-    ? dot3(n, minus(p, A)) ** 2 / dot3(n, n)
-    : Math.min(toEdge(A, B), toEdge(B, C), toEdge(C, A))
-}
 
 /** A lumpy ball about a metre and a half across: a stand-in for a body. */
 function body(steps: number): Point[][] {
@@ -182,6 +158,32 @@ function pack(triangles: Point[][], cells: number, room: any) {
 }
 
 describe('nearest', () => {
+  it('is within what its file says of the JavaScript it names', async () => {
+    const triangles = body(24)
+    const m = await beside(corpus('nearest.kernels.ts'))
+    const { start, G, box, dims } = pack(triangles, 8, m.kernels)
+    const n = 200
+    const P = Float32Array.from({ length: n * 3 }, () => random() * 2 - 1)
+    const none = () => new Float32Array(n)
+    const most = checkKernels({
+      ...m,
+      javascript: { nearestPlain },
+      calls: { nearest: [[P, start, G, box, dims, none(), none(), n]] },
+      // It gives squared distances, and between two triangles equally near it may name either.
+      compare: {
+        nearest: ([P, , , , , out, tri]: any[]) => [
+          ...Array.from(out as Float32Array, Math.sqrt),
+          ...Array.from(tri as Float32Array, (t, v) =>
+            Math.sqrt(
+              toTriangle([P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], triangles[t])
+            )
+          ),
+        ],
+      },
+    })
+    expect(most.nearest).toBeGreaterThan(0) // it did compare something
+  })
+
   it('agrees with JavaScript to 0.02 mm, near a body, on it and far from it', async () => {
     const m = await loadFile(corpus('nearest.kernels.ts'))
     const triangles = body(24)

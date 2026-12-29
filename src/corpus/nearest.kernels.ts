@@ -1,6 +1,7 @@
 // From tosijs-3d (reviews/wasm-kernel-2026-12-27/nearest.tjs): the nearest point on a body.
 
-import type { f64, i32 } from '../kernel'
+import type { Checked, f64, i32 } from '../kernel'
+import type { nearestPlain } from './nearest-plain'
 
 /**
  * The nearest triangle to each of n points. The body is packed once: for each cell of a grid its
@@ -16,7 +17,7 @@ export function nearest(
   out: Float32Array,
   tri: Float32Array,
   n: i32
-): f64 {
+): Checked<f64, typeof nearestPlain, 0.00002> {
   let zero = f32x4_splat(0.0)
   let one = f32x4_splat(1.0)
   let gx = dims[0]

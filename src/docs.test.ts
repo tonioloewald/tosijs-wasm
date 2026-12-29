@@ -1,7 +1,9 @@
 /** What the README and docs/kernels.md say, run. */
 import { expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { run } from './command'
 import { ARRAY_TYPES, OPERATIONS } from './compiler'
 import { load, loadFile, refusal } from './kernels.probe'
 
@@ -110,6 +112,40 @@ it('it lists the arrays a kernel can take', () => {
 })
 
 it('the types offer the operations the compiler has, and no other', () => {
-  const declared = page('src/kernel.ts').match(/(?<=function )\w+(?=\()/g)!
+  const declared = page('src/kernel.ts').match(/(?<=^  function )\w+(?=\()/gm)!
   expect([...declared].sort()).toEqual([...OPERATIONS].sort())
+})
+
+it('the test shown in docs/kernels.md passes, and fails where it should', async () => {
+  const [source, plain, test] = [
+    ...page('docs/kernels.md').matchAll(/```typescript\n([\s\S]*?)```/g),
+  ]
+    .map((m) => m[1])
+    .filter((code) => /farthestPlain/.test(code))
+  const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-docs-'))
+  try {
+    const put = (name: string, text: string) =>
+      writeFileSync(join(dir, name), text)
+    put('farthest.kernels.ts', source)
+    expect(run([], dir, () => {})).toBe(0)
+    put('farthest-plain.ts', plain)
+    put('wrong-plain.ts', plain.replace('let most = 0', 'let most = 9'))
+    const here = test
+      .replace(
+        /import .* from 'node:test'/,
+        'const test = (_: string, f: () => void) => f()'
+      )
+      .replace(
+        "'tosijs-wasm/check'",
+        JSON.stringify(join(import.meta.dir, 'check.ts'))
+      )
+    put('right.ts', here)
+    put('wrong.ts', here.replace("'./farthest-plain'", "'./wrong-plain'"))
+    await import(join(dir, 'right.ts'))
+    await expect(import(join(dir, 'wrong.ts'))).rejects.toThrow(
+      /`farthest`, call 1: .*and 3 in `farthestPlain`/
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -61,7 +61,11 @@ body.free() // gives the room back
 
 In CI, `tosijs-wasm --check` fails if you changed a kernel and didn't run it again.
 
-[docs/kernels.md](docs/kernels.md) says what a kernel may contain, what its numbers mean, and what the
+**4. Say what it must agree with.** A kernel that returns `Checked<f64, typeof dotPlain, 0.001>` names its
+JavaScript and how close it has to be, and `checkKernels` compares the two in a test
+([how](https://wasm.tosijs.net/kernels/#checked-against-javascript)).
+
+[The kernels page](https://wasm.tosijs.net/kernels/) says what a kernel may contain, what its numbers mean, and what the
 limits are. Keeping data in the kernels' memory can matter more than the kernel: its Memory section says how.
 
 ## Licence

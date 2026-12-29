@@ -13,6 +13,19 @@ export type f32 = number
 /** A number, as in JavaScript. */
 export type f64 = number
 
+/**
+ * What a kernel returns, with the JavaScript it has to agree with and how far from it an answer may be:
+ *
+ *     export function area(xs: Float32Array, n: i32): Checked<f64, typeof areaPlain, 0.001> {
+ *
+ * It is `Returns` and nothing more. `checkKernels`, from `tosijs-wasm/check`, does the checking in a test.
+ */
+export type Checked<
+  Returns extends number | void,
+  _Against extends (...args: never[]) => Returns,
+  _Within extends number
+> = Returns
+
 declare const lanes: unique symbol
 interface Lanes<Kind extends string> {
   readonly [lanes]: Kind

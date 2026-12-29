@@ -1,4 +1,4 @@
-/** Builds what npm ships: `dist/index.js`, the command, and the types. */
+/** Builds what npm ships: `dist/index.js`, the command, the check, and the types. */
 import { buildSync } from 'esbuild'
 import { gzipSync } from 'node:zlib'
 import { chmodSync, readFileSync, rmSync } from 'node:fs'
@@ -19,8 +19,8 @@ buildSync({
   external: ['acorn'],
 })
 buildSync({
-  entryPoints: [join(ROOT, 'src/cli.ts')],
-  outfile: join(ROOT, 'dist/cli.js'),
+  entryPoints: [join(ROOT, 'src/cli.ts'), join(ROOT, 'src/check.ts')],
+  outdir: join(ROOT, 'dist'),
   bundle: true,
   format: 'esm',
   platform: 'node',

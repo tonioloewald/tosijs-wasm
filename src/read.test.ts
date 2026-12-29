@@ -322,3 +322,52 @@ export function f(xs: Float32Array): f64 {
     rmSync(dir, { recursive: true, force: true })
   }
 }, 60_000)
+
+describe('`Checked`', () => {
+  const f = (type: string, before = 'export ') =>
+    `${before}function f(): ${type} { return 1 }
+export function g(): f64 { return 1 }`
+  const of = (type: string) => readKernels(f(type)).kernels[0]
+
+  it('says what is returned, the JavaScript, and how close', () => {
+    expect(of('Checked<f64, typeof plain, 0.00002>')).toMatchObject({
+      returnType: 'f64',
+      checked: { against: 'plain', within: 0.00002 },
+    })
+    expect(
+      of('Checked<\n  i32, // whole\n  typeof $p_1,\n  2e-5,\n>')
+    ).toMatchObject({
+      returnType: 'i32',
+      checked: { against: '$p_1', within: 0.00002 },
+    })
+    expect(of('Checked<void, typeof p, 1_000>')).toMatchObject({
+      returnType: undefined,
+      checked: { within: 1000 },
+    })
+    expect(of('f64').checked).toBeUndefined()
+  })
+
+  it('changes nothing in the module', () => {
+    expect(written(f('Checked<f64, typeof p, 0>'))).toBe(written(f('f64')))
+  })
+
+  it('is refused when it can’t be read, or nothing could check it', () => {
+    for (const type of [
+      'Checked',
+      'Checked<f64>',
+      'Checked<f64, plain, 0.1>',
+      'Checked<f64, typeof plain>',
+      'Checked<f64, typeof plain, -1>',
+      'Checked<f64, typeof plain, NEAR>',
+      'Checked<f64, typeof plain, 1.2.3>',
+      'Checked<f64, typeof plain, 1e999>',
+    ])
+      expect(whyNot(f(type)), type).toMatch(
+        /^src\/a\.kernels\.ts:1: `f`: `Checked.* can't be read/
+      )
+    expect(whyNot(f('Checked<f32x4, typeof p, 0>'))).toMatch(/f32x4/)
+    expect(whyNot(f('Checked<f64, typeof p, 0>', ''))).toMatch(
+      /`f` isn't exported/
+    )
+  })
+})

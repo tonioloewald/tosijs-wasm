@@ -31,6 +31,8 @@ export interface Kernel {
   internal?: boolean
   /** What it is for: `writeModule` puts it above the function. */
   comment?: string
+  /** The JavaScript it is checked against, by name, and how far from it an answer may be. */
+  checked?: { against: string; within: number }
   /** The line of its file that the body starts on, for messages. */
   line?: number
 }
