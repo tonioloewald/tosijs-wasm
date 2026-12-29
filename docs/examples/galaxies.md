@@ -3,7 +3,8 @@
 # Colliding galaxies
 
 Two galaxies meet. Every star pulls on every other one, as in life, so 6,000 stars are 36 million pulls on each
-frame. Drag to look from another side.
+frame. It starts with as many as your
+device can take. Drag to look from another side.
 
 ```html
 <div class="bar">
@@ -12,7 +13,7 @@ frame. Drag to look from another side.
   <span>JavaScript: <b class="js">–</b> ms</span>
 </div>
 <div class="bar">
-  <label>Stars <input type="range" min="1000" max="16000" step="1000" value="6000"> <b class="count"></b></label>
+  <label>Stars <input type="range" min="1000" max="16000" step="1000" value="2000"> <b class="count"></b></label>
   <button>Again</button>
 </div>
 <div class="sky"><canvas></canvas></div>
@@ -142,6 +143,17 @@ toggle.addEventListener('change', () => {
   by = next
   times = []
 })
+
+// Starts with as many stars as the kernel can do here in about 10 ms: fewer on a phone.
+slider.value = 2000
+begin()
+const steps = (count) => {
+  const start = performance.now()
+  for (let i = 0; i < count; i++) step(...stars[by], n, DT, SOFT)
+  return (performance.now() - start) / count
+}
+steps(10) // the browser is still compiling
+slider.value = Math.min(10000, n * Math.sqrt(10 / steps(20)))
 begin()
 
 let [turn, lean] = [0, 0.9]
