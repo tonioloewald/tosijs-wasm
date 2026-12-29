@@ -887,8 +887,14 @@ function getLocal(ctx: CompileContext, name: string): Local | undefined {
 function getConstant(ctx: CompileContext, name: string): Constant | undefined {
   return ctx.coming.has(name) || getLocal(ctx, name)
     ? undefined
-    : ctx.constants.get(name)
+    : ctx.constants.get(name) ?? EVERYWHERE.get(name)
 }
+
+/** The numbers that have a name in every JavaScript file. */
+export const EVERYWHERE = new Map<string, Constant>([
+  ['Infinity', { type: 'f64', value: Infinity }],
+  ['NaN', { type: 'f64', value: NaN }],
+])
 
 // ============================================================================
 // AST Compilation
@@ -1428,6 +1434,8 @@ const SAY_I32 = 'make one with `let n: i32 = Math.trunc(x)`'
 
 const COMPARISONS = ['<', '>', '<=', '>=', '==', '!=', '===', '!==']
 const BITWISE = ['|', '&', '^', '<<', '>>', '>>>']
+/** The operators that WebAssembly has for whole numbers only. */
+const WHOLE_ONLY = ['%', ...BITWISE]
 
 /** The type of `a op b`. */
 function resultOf(
@@ -1435,11 +1443,23 @@ function resultOf(
   a: WasmValueType,
   b: WasmValueType
 ): WasmValueType {
-  if (COMPARISONS.includes(operator) || BITWISE.includes(operator)) return 'i32'
+  if (COMPARISONS.includes(operator) || WHOLE_ONLY.includes(operator))
+    return 'i32'
   // `/` is JavaScript's division, so two integers divide as f64. `i32.div_s` TRUNCATED: 7 / 2 was 3,
   // and `x / w - 0.5` silently `0 - 0.5` for x < w.
   if (operator === '/' && a === 'i32' && b === 'i32') return 'f64'
   return wider(a, b)
+}
+
+/** The same, of two expressions. */
+function typeOf(
+  operator: string,
+  left: acorn.Expression,
+  right: acorn.Expression,
+  ctx: CompileContext
+): WasmValueType {
+  if (operator === '>>>') return fitsShifted(right, ctx) ? 'i32' : 'f64'
+  return resultOf(operator, inferExprType(left, ctx), inferExprType(right, ctx))
 }
 
 /** Whether a number is written as a whole one: `4` and `0xfe`, but not `4.0` or `1E3`. */
@@ -1494,25 +1514,24 @@ function inferExprType(
     }
 
     case 'BinaryExpression': {
-      const { operator, left, right } = node
-      if (operator === '>>>') return fitsShifted(right, ctx) ? 'i32' : 'f64'
-      return resultOf(
-        operator,
-        inferExprType(left as acorn.Expression, ctx),
-        inferExprType(right, ctx)
+      return typeOf(
+        node.operator,
+        node.left as acorn.Expression,
+        node.right,
+        ctx
       )
     }
 
     case 'AssignmentExpression': {
       // a variable's own type; for an element, the value before it is made to fit
       if (node.left.type === 'Identifier') return inferExprType(node.left, ctx)
-      const value = inferExprType(node.right, ctx)
       return node.operator === '='
-        ? value
-        : resultOf(
+        ? inferExprType(node.right, ctx)
+        : typeOf(
             node.operator.slice(0, -1),
-            inferExprType(node.left as acorn.Expression, ctx),
-            value
+            node.left as acorn.Expression,
+            node.right,
+            ctx
           )
     }
 
@@ -1744,9 +1763,7 @@ function compileBinaryExpr(
   const left = node.left as acorn.Expression
   const sides = [left, right].map((side) => ({
     node: side,
-    ...(BITWISE.includes(operator)
-      ? bitsOf(side, ctx)
-      : { type: inferExprType(side, ctx), code: compileExpression(side, ctx) }),
+    ...operand(operator, side, ctx),
   }))
   // A single can't be every i32, so the two are compared as doubles: 16777217 isn't 16777216.
   if (
@@ -1763,6 +1780,25 @@ function compileBinaryExpr(
   return operator === '>>>' && inferExprType(node, ctx) === 'f64'
     ? [...code, Op.f64_convert_i32_u]
     : code
+}
+
+/**
+ * One side of `operator`. Those that need an i32 take any number that can only be whole, such as
+ * `Math.min(n, 4)`. Past 32 bits it throws. (Its type stays f64: `Math.max(n, 0) * 100000` mustn't wrap.)
+ */
+function operand(
+  operator: string,
+  node: acorn.Expression,
+  ctx: CompileContext
+): { type: WasmValueType; code: number[] } {
+  const given = BITWISE.includes(operator)
+    ? bitsOf(node, ctx)
+    : { type: inferExprType(node, ctx), code: compileExpression(node, ctx) }
+  return WHOLE_ONLY.includes(operator) &&
+    given.type === 'f64' &&
+    isWhole(node, ctx)
+    ? { type: 'i32', code: [...given.code, Op.i32_trunc_f64_s] }
+    : given
 }
 
 /**
@@ -1875,7 +1911,7 @@ function compileUnaryExpr(
   if (isMinusZero(node)) return [Op.f64_const, ...encodeF64(-0)]
   const { code: arg, type } =
     node.operator === '~'
-      ? bitsOf(node.argument, ctx)
+      ? operand('^', node.argument, ctx)
       : {
           code: compileExpression(node.argument, ctx),
           type: inferExprType(node.argument, ctx),
@@ -1961,6 +1997,21 @@ function compileAssignment(
     return []
   }
 
+  // `h ^= k` is `h = h ^ k`
+  const short = node.operator.slice(0, -1)
+  if (WHOLE_ONLY.includes(short)) {
+    const { start, end, left, right } = node
+    const long = { type: 'BinaryExpression', operator: short }
+    return compileAssignment(
+      {
+        ...node,
+        operator: '=',
+        right: { ...long, start, end, left, right } as acorn.BinaryExpression,
+      },
+      ctx
+    )
+  }
+
   const { type } = local
   const what = `\`${name}\``
   const { right } = node
@@ -2008,7 +2059,7 @@ function arithmeticOf(
   ctx: CompileContext
 ): string | undefined {
   const operator = assignment.slice(0, -1)
-  if (['+', '-', '*', '/'].includes(operator)) return operator
+  if (['+', '-', '*', '/', ...WHOLE_ONLY].includes(operator)) return operator
   ctx.errors.push(`Unsupported compound assignment: ${assignment}`)
   return undefined
 }
@@ -2071,7 +2122,15 @@ function compileElement(
     return
   }
   if (!node.computed) {
-    ctx.errors.push('Array access requires computed index')
+    const text = textOf(node, ctx)
+    ctx.errors.push(
+      text === `${name}.length`
+        ? `\`${text}\` isn't known in a kernel: take it as a parameter, ` +
+            `\`(${name}: ${
+              arrayParam(node.object, ctx)!.arrayType
+            }, n: i32)\`, and pass \`${text}\` in the call`
+        : `\`${text}\`: a kernel can only read and write an array's elements, \`${name}[i]\``
+    )
     return
   }
   ctx.needsMemory = true
@@ -2116,8 +2175,7 @@ function compileArrayStore(
   const { name, info, address } = element
   ctx.writes.add(name)
 
-  let code = compileExpression(value, ctx)
-  let type = inferExprType(value, ctx)
+  let { code, type } = operand(assignment.slice(0, -1), value, ctx)
   const start = [...address]
   if (assignment !== '=') {
     const operator = arithmeticOf(assignment, ctx)
@@ -2126,7 +2184,8 @@ function compileArrayStore(
     start.push(Op.local_tee, ...at)
     const old = [Op.local_get, ...at, info.loadOp, 0, 0]
     code = operate(operator, old, info.elementType, code, type, ctx)
-    type = resultOf(operator, info.elementType, type)
+    type = typeOf(operator, target, value, ctx)
+    if (operator === '>>>' && type === 'f64') code.push(Op.f64_convert_i32_u)
   }
   const stored = ownLocal(ctx, type)
   return [

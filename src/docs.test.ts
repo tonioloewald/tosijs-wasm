@@ -98,8 +98,8 @@ it('everything it says is missing is refused, by name', () => {
   for (const [line, name] of [
     ['switch (k) { case 1: k = 2 }', /Switch/],
     ['out: for (;;) { break out }', /label/],
-    ['k %= 2', /%=/],
-    ['k |= 2', /\|=/],
+    ['k **= 2', /\*\*=/],
+    ['let x = xs.length', /xs\.length/],
     ['let x = Math.sin(a)', /Math\.sin/],
     ['let x = Math.pow(a, b)', /Math\.pow/],
   ] as const)
@@ -147,5 +147,20 @@ it('the test shown in docs/kernels.md passes, and fails where it should', async 
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('the loop by fours shown in docs/kernels.md is right for any length', async () => {
+  const source = [
+    ...page('docs/kernels.md').matchAll(/```typescript\n([\s\S]*?)```/g),
+  ]
+    .map((m) => m[1])
+    .find((code) => /function dot\(/.test(code))!
+  const { dot } = await loadFile(source)
+  for (const n of [0, 1, 3, 4, 5, 8, 11]) {
+    const [a, b] = [2, 3].map((k) =>
+      Float32Array.from({ length: n }, (_, i) => i + k)
+    )
+    expect(dot(a, b, n)).toBe(a.reduce((sum, x, i) => sum + x * b[i], 0))
   }
 })

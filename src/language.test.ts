@@ -310,7 +310,14 @@ describe('refused by name', () => {
     ['let q = f64x2_extract_lane(w, 2)', /lane.*0 to 1/],
     ['w = f64x2_load(xs, 0)', /f64x2_load takes a Float64Array/],
     ['k = ~a', /`~` needs integer/],
-    ['k %= 2', /%=/],
+    ['k **= 2', /\*\*=/],
+    ['k %= a', /`%` needs integer/],
+    ['a ^= 1', /`\^` needs integer/],
+    [
+      'let q = xs.length',
+      /`xs\.length` isn't known in a kernel.*xs: Float32Array, n: i32/,
+    ],
+    ['let q = xs.size', /`xs\.size`.*`xs\[i\]`/],
     ['let q = Math.sqrt(a, a)', /Math\.sqrt takes 1/],
     ['let q = Math.min()', /Math\.min takes/],
     ['out: for (;;) { break out }', /label/i],
@@ -743,6 +750,9 @@ wasm function put(xs: Float64Array, i: i32, x: f64) { xs[i] = x }`)
   expect(() => m.at(a, 100_000_000)).toThrow(WebAssembly.RuntimeError)
 })
 
+const I32 = (xs: number[]) => Int32Array.from(xs)
+const F32 = (xs: number[]) => Float32Array.from(xs)
+
 describe('found by the review of the whole compiler (board #6100)', () => {
   const I = [0, 1, -1, -5, 2147483647, -2147483648, 123456789].map((n) => [n])
 
@@ -843,5 +853,134 @@ wasm function f(xs: Float32Array): f64 { ${body} }`
     expect(
       refusal('wasm function f(floor: f64): f64 { return Math[floor](2.5) }')
     ).toMatch(/call/)
+  })
+})
+
+describe('what agents copied from JavaScript (board #6116, #6117)', () => {
+  const N = [0, 1, -1, 7, -13, 2147483647, -2147483648]
+  const pairs = N.flatMap((n) => N.map((k) => [n, k]))
+
+  it('`%` and the bitwise operators take any number that can only be whole', async () => {
+    for (const body of [
+      'const t = Math.min(4, n)\n  return t % 3 + 0.0',
+      'return Math.max(n, k) % 3 + 0.0',
+      'return (Math.min(n, k) ^ Math.max(n, 5)) + 0.0',
+      'return (Math.max(n, 0) >>> 3) + 0.0',
+      'return (Math.min(k, 9) << 2) + 0.0',
+      'return ~Math.min(n, 3) + 0.0',
+    ])
+      await same('n: i32, k: i32', body, ...pairs)
+    await same(
+      'x: f64',
+      'return (Math.floor(x) % 7) + (Math.trunc(x) & 255) + 0.0',
+      [0.5],
+      [-7.5],
+      [1e9 + 0.5],
+      [-14]
+    )
+  })
+
+  it('one past 32 bits throws, and arithmetic on it doesn\u2019t start to wrap', async () => {
+    const { f, g } =
+      await load(`wasm function f(x: f64): f64 { return Math.floor(x) % 7 }
+wasm function g(n: i32): f64 { return Math.max(n, 0) * 100000 }`)
+    expect(f(15.5)).toBe(1)
+    for (const x of [2 ** 31, -(2 ** 31) - 1, NaN, Infinity])
+      expect(() => f(x)).toThrow(WebAssembly.RuntimeError)
+    expect(g(100000)).toBe(1e10)
+    expect(refusal('wasm function f(x: f64): f64 { return x % 7 }')).toMatch(
+      /`%` needs integer/
+    )
+  })
+
+  it('has `%=` and the bitwise assignments, on a variable and on an element', async () => {
+    for (const op of ['%=', '^=', '|=', '&=', '<<=', '>>=']) {
+      const calls = pairs
+        .filter(([, k]) => op !== '%=' || k !== 0)
+        .map(([n, k]) => [n, k, I32([n, 5])])
+      for (const body of [
+        `n ${op} k\n  return n + 0.0`,
+        `let h = n\n  h ${op} k\n  return h + 0.0`,
+        `return (n ${op} k) + 0.0`,
+        `ks[0] ${op} k\n  return ks[0] + 0.0`,
+        `let i = 0\n  ks[i++] ${op} k\n  return i + ks[0] / 2`,
+      ])
+        await same('n: i32, k: i32, ks: Int32Array', body, ...calls)
+    }
+    // what is on the left is read first
+    await same('n: i32', 'let h = n\n  h ^= (h = 3)\n  return h + 0.0', [6])
+    await same(
+      'n: i32, ks: Int32Array',
+      'let j = n\n  j >>>= 5\n  return j / 2 + (ks[0] >>>= 3)',
+      ...N.map((n) => [n, I32([n])])
+    )
+    await same(
+      'n: i32, k: i32, ks: Int32Array',
+      'return (ks[0] >>>= k) / 2 + (ks[1] ^= Math.min(n, 3))',
+      ...[0, 1, 31, 32].map((k) => [9, k, I32([2147483647, 6])]),
+      [-9, 1, I32([-1, 6])]
+    )
+    // `h` would have to be an i32 above, and more than one holds here
+    expect(
+      refusal(`wasm function f(n: i32): f64 { let h = n
+  h ^= 5
+  h >>>= 0
+  return h }`)
+    ).toMatch(/needs integer/)
+    await same(
+      'ks: Int32Array',
+      'ks[0] >>>= 1\n  return ks[0] + 0.0',
+      [I32([-1])],
+      [I32([9])]
+    )
+    expect(refusal('wasm function f(xs: Float32Array) { xs[0] ^= 1 }')).toMatch(
+      /`\^` needs integer/
+    )
+  })
+
+  it('the hash as JavaScript writes it, but for its multiplications', async () => {
+    await same(
+      'ks: Int32Array, n: i32, h: i32',
+      `for (let i = 0; i < n; i++) {
+    let k = ks[i]
+    k = (k << 15) | (k >>> 17)
+    h ^= k
+    h = (h << 13) | (h >>> 19)
+  }
+  h ^= n
+  h ^= h >>> 16
+  h ^= h >>> 13
+  return h >>> 0`,
+      [I32([1, -2, 3, 2147483647]), 4, 0],
+      [I32([-2147483648, 5]), 2, -1]
+    )
+  })
+
+  it('has Infinity and NaN', async () => {
+    for (const body of [
+      'return Infinity',
+      'return -Infinity',
+      'return NaN',
+      'let most = -Infinity\n  if (x > most) { most = x }\n  return most',
+      'return x < Infinity ? 1 : 0',
+      'xs[0] = -Infinity\n  return xs[0]',
+      'let Infinity = 2.5\n  return Infinity + x',
+    ])
+      await same(
+        'x: f64, xs: Float32Array',
+        body,
+        [3, F32([1])],
+        [-Infinity, F32([1])],
+        [NaN, F32([1])]
+      )
+    const m = await loadFile(`export const LEAST = -Infinity
+export function f(): f64 { return LEAST }`)
+    expect([m.LEAST, m.f()]).toEqual([-Infinity, -Infinity])
+    expect(
+      refusal('wasm function f(): f64 { Infinity = 3\n return 1.0 }')
+    ).toMatch(/is a constant/)
+    expect(
+      refusal('wasm function f(xs: Float32Array): f64 { return xs[Infinity] }')
+    ).toMatch(/whole number/)
   })
 })

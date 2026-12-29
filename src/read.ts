@@ -14,6 +14,7 @@
  */
 import * as acorn from 'acorn'
 import {
+  EVERYWHERE,
   NUMBER_TYPES,
   writtenWhole,
   type Constant,
@@ -272,7 +273,7 @@ function valueOf(
         ? made(node.value, writtenWhole(node.raw!))
         : no
     case 'Identifier': {
-      const known = constants.get(node.name)
+      const known = constants.get(node.name) ?? EVERYWHERE.get(node.name)
       return known ? made(known.value, known.type === 'i32') : no
     }
     case 'UnaryExpression': {

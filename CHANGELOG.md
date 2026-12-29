@@ -2,6 +2,14 @@
 
 # Changelog
 
+## Not released yet
+
+- **`%=` and the bitwise assignments**: `h ^= h >>> 16`.
+- **`Infinity` and `NaN`**, also in a constant of the file.
+- **`%` and the bitwise operators take any number that can only be whole**: `Math.min(4, n) % 3`. They wanted an
+  `i32`, though the guide said otherwise. One past 32 bits throws.
+- **`xs.length` says what to write instead**, and the guide has a loop by fours for any length.
+
 ## [0.1.0] - 2026-12-29
 
 The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compileKernels`, and

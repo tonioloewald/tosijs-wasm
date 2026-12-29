@@ -131,21 +131,24 @@ test('the kernels agree with their JavaScript', () => {
 
 A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this much of it:
 
-- `let` and `const`, assignment (`+=`, `-=`, `*=`, `/=`, `++` and `--` too)
+- `let` and `const`, assignment (`+=`, `^=`, `>>>=` and the like, `++` and `--` too)
 - `if` and `else`, `? :`, `&&`, `||`, `!`
 - `for`, `while`, `do while`, `break`, `continue`, `return`
-- arithmetic and comparisons
+- arithmetic and comparisons, `Infinity` and `NaN`
 - reading and writing an array parameter: `xs[i]`
 - `Math.sqrt`, `abs`, `floor`, `ceil`, `trunc`, `min`, `max`
 - calls to the other kernels of the same module, in any order
 - the `f32x4_*` and `f64x2_*` operations
 
-Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`, labels, and `%=` and
-the bitwise assignments. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
+Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`,
+labels and `**`. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
 kernel returns only with `return`: a last line that is a bare `a + b` is refused.
 
 A kernel can't allocate. The arrays it works on, the one for its results included, are given to it. It
 can read and write their elements, and pass one on to another kernel that takes the same kind.
+
+**An array doesn't know its length.** `xs.length` is refused: take it as a parameter, `(xs: Float32Array, n: i32)`,
+and pass `xs.length` in the call.
 
 **An index is not checked.** Reading past the end of an array is `undefined` in JavaScript. A kernel reads
 whatever is there in the module's memory, often another array, and writing there changes that array. A negative
@@ -186,8 +189,10 @@ An index outside its array is different too: see above.
 numbers too: `let s = 0` with the elements of an `Int32Array` added is an `i32`. If it may pass 2147483647,
 start with `0.0`.
 
-`%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` need `i32` on both sides. `n >>> 0` is never negative, as in
-JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31.
+`%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` work on whole numbers: an `i32`, or anything below that counts as whole. One
+that is past 32 bits throws. `n >>> 0` is never negative, as in
+JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31. So end a hash with
+`return h >>> 0`: `h >>>= 0` would make `h` itself an `f64`, and is refused.
 
 **`f32` is single precision**, and an element of a `Float32Array` is one. Arithmetic on `f32`s alone, or
 with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it
@@ -228,8 +233,28 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 `f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
 what JavaScript gives, to the last bit.
 
-A loop that steps by four needs a length that is a multiple of four. Pad the arrays, or do the last few one
-at a time.
+**For any length, do the fours, and then the last few one at a time:**
+
+```typescript
+import type { f64, i32 } from 'tosijs-wasm/kernel'
+
+/** The dot product of the first n elements. */
+export function dot(a: Float32Array, b: Float32Array, n: i32): f64 {
+  const fours = n - (n % 4)
+  let sums = f32x4_splat(0)
+  for (let i = 0; i < fours; i += 4)
+    sums = f32x4_add(sums, f32x4_mul(f32x4_load(a, i * 4), f32x4_load(b, i * 4)))
+  let sum: f64 = 0
+  for (let i = fours; i < n; i++) sum += a[i] * b[i]
+  return (
+    sum +
+    f32x4_extract_lane(sums, 0) + f32x4_extract_lane(sums, 1) +
+    f32x4_extract_lane(sums, 2) + f32x4_extract_lane(sums, 3)
+  )
+}
+```
+
+It adds in singles, so the last digits differ from JavaScript's. A loop like this is where most of the speed is.
 
 ## The module
 
