@@ -727,6 +727,10 @@ interface CompileContext {
   constants: Map<string, Constant>
   /** Next available local index */
   nextLocalIndex: number
+  /** Locals that can be used again, and those in use: the kernel's variables, and our own. */
+  free: WasmLocal[]
+  named: WasmLocal[]
+  own: WasmLocal[]
   /** Local types for the locals section */
   localTypes: WasmValueType[]
   /** Warnings collected during compilation */
@@ -777,6 +781,11 @@ interface Local {
   fixed?: boolean
 }
 
+interface WasmLocal {
+  index: number
+  type: WasmValueType
+}
+
 /** `name` is passed as parameter `param` of the function at index `to`. */
 interface HandedOn {
   name: string
@@ -798,6 +807,9 @@ function createContext(
     params,
     locals: new Map(),
     nextLocalIndex: params.length,
+    free: [],
+    named: [],
+    own: [],
     localTypes: [],
     warnings: [],
     errors: [],
@@ -834,22 +846,38 @@ function declareLocal(
     ctx.errors.push(`Duplicate local declaration: ${name}`)
     return ctx.locals.get(name)!.index
   }
-  const index = ctx.nextLocalIndex++
+  const index = takeLocal(ctx, type, ctx.named)
   ctx.locals.set(name, { index, type, ...more })
   ctx.scopeNames.add(name)
   ctx.coming.delete(name)
-  ctx.localTypes.push(type)
   return index
 }
 
-/** A variable of the compiler's own, by its encoded index. No kernel can have a name with a space. */
+/**
+ * A WebAssembly local: one that isn't used any more, or a new one. A browser makes room for each on every
+ * call, and until it has optimized a kernel it pays for them all: the first call of a large one took 5%
+ * less this way (board #6140). What the last user put in it is still there, so set it before it is read.
+ */
+function takeLocal(
+  ctx: CompileContext,
+  type: WasmValueType,
+  inUse: WasmLocal[]
+): number {
+  const at = ctx.free.findLastIndex((l) => l.type === type)
+  const local =
+    at >= 0 ? ctx.free.splice(at, 1)[0] : { index: ctx.nextLocalIndex++, type }
+  if (at < 0) ctx.localTypes.push(type)
+  inUse.push(local)
+  return local.index
+}
+
+/** A variable of the compiler's own, by its encoded index. It lasts until its statement ends. */
 const ownLocal = (ctx: CompileContext, type: WasmValueType): number[] =>
-  encodeULEB128(declareLocal(ctx, `own ${ctx.nextLocalIndex}`, type))
+  encodeULEB128(takeLocal(ctx, type, ctx.own))
 
 /**
  * Run `body` in a new block scope, as `let`/`const` in JavaScript: names declared inside get
- * their own locals and vanish at the end. WASM locals are function-wide, so each declaration
- * still gets a fresh index; only the NAME is scoped. Two sibling `for (let i …)` loops used to
+ * their own locals and vanish at the end, and then another variable can have their place. Two sibling `for (let i …)` loops used to
  * collide ("Duplicate local declaration: i").
  */
 function inScope<T>(
@@ -861,6 +889,7 @@ function inScope<T>(
   const savedComing = ctx.coming
   ctx.coming = new Set([...ctx.coming, ...declaredIn(statements)])
   const savedNames = ctx.scopeNames
+  const named = ctx.named.length
   ctx.locals = new Map(ctx.locals)
   ctx.scopeNames = new Set()
   try {
@@ -869,6 +898,7 @@ function inScope<T>(
     ctx.locals = savedLocals
     ctx.coming = savedComing
     ctx.scopeNames = savedNames
+    ctx.free.push(...ctx.named.splice(named))
   }
 }
 
@@ -908,12 +938,46 @@ function append(to: number[], code: number[]): void {
   for (const byte of code) to.push(byte)
 }
 
+/** The statements of a block. A variable's place is free after the last one that mentions it. */
+function compileStatements(
+  statements: acorn.Statement[],
+  ctx: CompileContext
+): number[] {
+  const last = new Map<string, acorn.Statement>()
+  for (const statement of statements)
+    eachName(statement, (name) => last.set(name, statement))
+  const declared = declaredIn(statements)
+  const code: number[] = []
+  for (const statement of statements) {
+    append(code, compileStatement(statement, ctx))
+    for (const name of declared) {
+      if (last.get(name) !== statement) continue
+      const index = ctx.locals.get(name)?.index
+      const at = ctx.named.findIndex((l) => l.index === index)
+      if (at >= 0) ctx.free.push(...ctx.named.splice(at, 1))
+    }
+  }
+  return code
+}
+
+/** Every name in a piece of the program, whatever it is the name of. */
+function eachName(node: unknown, tell: (name: string) => void): void {
+  if (Array.isArray(node)) for (const one of node) eachName(one, tell)
+  else if (node && typeof node === 'object') {
+    const { type, name } = node as acorn.Identifier
+    if (type === 'Identifier') tell(name)
+    else for (const part of Object.values(node)) eachName(part, tell)
+  }
+}
+
 /** Compile a statement, return WASM instructions */
 function compileStatement(
   node: acorn.Statement,
   ctx: CompileContext
 ): number[] {
+  const own = ctx.own.length
   const code = statementCode(node, ctx)
+  ctx.free.push(...ctx.own.splice(own))
   while (ctx.places.length < ctx.errors.length) ctx.places.push(node.start)
   return code
 }
@@ -1040,17 +1104,7 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
 
     case 'BlockStatement': {
       const block = node as acorn.BlockStatement
-      return inScope(
-        ctx,
-        () => {
-          const code: number[] = []
-          for (const stmt of block.body) {
-            append(code, compileStatement(stmt, ctx))
-          }
-          return code
-        },
-        block.body
-      )
+      return inScope(ctx, () => compileStatements(block.body, ctx), block.body)
     }
 
     // A stray `;` is a statement that does nothing; it was refused as "EmptyStatement" (#4121).
@@ -3147,7 +3201,7 @@ function compileToFunction(
       ctx = createContext(params, returns, moduleFunctions, all)
       ctx.coming = new Set(declaredIn(body as acorn.Statement[]))
       code = []
-      for (const stmt of body) append(code, compileStatement(stmt, ctx))
+      append(code, compileStatements(body, ctx))
     } while (fractional.size + wide.size > known)
 
     if (returns) {

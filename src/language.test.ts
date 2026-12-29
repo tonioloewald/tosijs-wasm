@@ -926,6 +926,45 @@ describe('what agents copied from JavaScript (board #6116, #6117)', () => {
     )
   })
 
+  it('keeps two values of its own at once', async () => {
+    // each `%` keeps the sign of what it divides, while the one inside it is worked out
+    await same(
+      'x: f64, y: f64',
+      'return Math.floor(x) % (Math.floor(y) % 7) + 0.5',
+      [-12.5, 5],
+      [12.5, -5],
+      [-10, 5],
+      [10, -5]
+    )
+    await same(
+      'x: f64, y: f64',
+      'return 1 / (Math.floor(x) % (Math.floor(y) % 7))',
+      [-10, 5],
+      [10, -5]
+    )
+  })
+
+  it('a variable that is done with gives its place to another, and only then', async () => {
+    await same(
+      'x: f64, n: i32',
+      `let sum = 0.0
+  for (let i = 0; i < n; i++) {
+    const a = x + i
+    const b = a * 2
+    let c = 0.0
+    { const d = b + 1; const e = d * d; c = e - a }
+    const f = c + 1
+    let g
+    if (f > 3) { sum += f }
+    { let sum = f; sum += 1; g = sum }
+    sum += g * b
+  }
+  return sum`,
+      [1.5, 1],
+      [-2.25, 7]
+    )
+  })
+
   it('an i32 stays one, so a hash still wraps', async () => {
     const { f } = await load(
       'wasm function f(h: i32, n: i32): i32 { return (h ^ (h >>> n)) * 16777619 }'

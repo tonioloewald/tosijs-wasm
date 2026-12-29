@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [Unreleased]
+
+- **Large kernels start a little faster.** A variable that is done with gives its place to another. One set of kernels with
+  many variables took 5% less on its first call in Chrome; later calls are the same.
+
 ## [0.2.0] - 2026-12-29
 
 Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, so `--check` fails until you do.
