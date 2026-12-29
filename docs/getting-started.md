@@ -97,6 +97,7 @@ import { load } from 'tosijs-wasm/demo'
 
 const STEPS = 4 // a frame: more is faster water
 const FADE = 0.996
+const LIGHT = 30 // degrees: 0 is from the left, 90 from the top
 
 const { ripple, space } = await load(`
 /** Moves the water once. What comes next is written over what was before. */
@@ -165,6 +166,9 @@ canvas.addEventListener('pointerdown', (event) => {
 const context = canvas.getContext('2d')
 const picture = context.createImageData(w, h)
 const pixels = new Uint32Array(picture.data.buffer)
+pixels.fill(0xffa03069) // still water, also in the top row, which has none above it
+const across = Math.cos((LIGHT * Math.PI) / 180) * 1000
+const down = Math.sin((LIGHT * Math.PI) / 180) * 1000
 let frames = 0
 let last = 0
 function frame(now) {
@@ -188,10 +192,11 @@ function frame(now) {
     times = []
   }
 
-  // Light from the left: a slope towards it is bright.
+  // A slope towards the light is bright.
   const water = pond[by][0]
-  for (let i = 1; i < water.length; i++) {
-    const light = Math.max(-45, Math.min(90, (water[i] - water[i - 1]) * 1000))
+  for (let i = w; i < water.length; i++) {
+    const slope = (water[i] - water[i - 1]) * across + (water[i] - water[i - w]) * down
+    const light = Math.max(-45, Math.min(90, slope))
     pixels[i] = (255 << 24) | ((160 + light) << 16) | ((48 + light) << 8) | (105 + light)
   }
   context.putImageData(picture, 0, 0)
