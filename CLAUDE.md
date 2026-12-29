@@ -77,14 +77,9 @@ A pre-commit hook runs all but the build. Never bypass it with `--no-verify`.
 
 ## Releasing
 
-npm has only an empty 0.0.0 that holds the name. `.github/workflows/publish.yml` is the ecosystem's
-shared one, copied unchanged; it stages a version and the owner approves it. Before the first real
-release the owner has to connect npm to the workflow, and that lapses if nothing is published through it
-within two days, so ask when the candidate is ready:
-
-```sh
-npm trust github tosijs-wasm --file publish.yml --repo tonioloewald/tosijs-wasm --allow-stage-publish
-```
+`.github/workflows/publish.yml` is the ecosystem's shared one, copied unchanged. Push the tag, then
+`gh workflow run publish.yml -f tag=v1.2.3`: it stages the version, and the owner approves it on npm.
+npm trusts that workflow (set up 2026-12-29, with 0.1.0). Try it first with `-f tag=main -f dry_run=true`.
 
 Work is tracked on the **Virta board**, project `tosijs-wasm`. Name a card to a person as
 [#n](https://virta.tosijs.net/?n); commit subjects keep `(board #n)`.
