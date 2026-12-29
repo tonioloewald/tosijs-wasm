@@ -2,7 +2,7 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.1.0] - 2026-12-29
 
 The WebAssembly compiler from tjs-lang 0.14.11, as a package of its own: `compileKernels`, and
 `writeModule`, which writes a TypeScript module that loads what was compiled.

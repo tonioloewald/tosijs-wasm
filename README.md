@@ -6,7 +6,8 @@ Write a small function over typed arrays beside the TypeScript that uses it, and
 four numbers at a time if you want it. There is no toolchain to install: it brings one small
 dependency (acorn), and what it writes imports nothing.
 
-> **Not released yet.** It works and is tested, but it isn't on npm. The compiler comes from
+> **It is new.** 0.1 is the first release, so what it offers may still change; the
+> [changelog](https://wasm.tosijs.net/changelog/) says how. The compiler comes from
 > [tjs-lang](https://www.npmjs.com/package/tjs-lang).
 
 **See it run:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars, and
@@ -27,6 +28,10 @@ points at a time (Chrome, on a Mac):
 Better JavaScript took the same search from 109 ms to 19, so try that first.
 
 ## How to use it
+
+```sh
+npm install --save-dev tosijs-wasm
+```
 
 **1. Write the kernels in a file of their own**, `vectors.kernels.ts`. It is TypeScript, so your editor and
 `tsc` check it:

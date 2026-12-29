@@ -1,6 +1,6 @@
 # tosijs-wasm
 
-> WebAssembly kernels beside your TypeScript, with SIMD and no toolchain. Not released yet.
+> WebAssembly kernels beside your TypeScript, with SIMD and no toolchain.
 
 - [README](README.md): what it is for, what works today
 - [docs/kernels.md](docs/kernels.md): how to write a file of kernels, the command, what a kernel may contain, what its numbers mean, the module that is written, its memory, the limits

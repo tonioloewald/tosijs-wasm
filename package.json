@@ -1,6 +1,6 @@
 {
   "name": "tosijs-wasm",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "WebAssembly kernels beside your TypeScript, with SIMD and no toolchain.",
   "type": "module",
   "bin": {
@@ -70,6 +70,15 @@
     "tosijs-schema": "^1.16.2",
     "tosijs-ui": "^1.21.1",
     "typescript": "^5.9.0"
+  },
+  "releaseDoctor": {
+    "instructionsBudget": 7600,
+    "securityEntries": [
+      "src/module.ts",
+      "src/read.ts",
+      "src/cli.ts",
+      "src/check.ts"
+    ]
   },
   "files": [
     "dist",
