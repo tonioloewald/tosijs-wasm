@@ -7,7 +7,7 @@ four numbers at a time if you want it. There is no toolchain to install: it brin
 dependency (acorn), and what it writes imports nothing.
 
 > **It is new.** 0.1 is the first release, so what it offers may still change; the
-> [changelog](https://wasm.tosijs.net/changelog/) says how. The compiler comes from
+> [changelog](https://wasm.tosijs.net/CHANGELOG/) says how. The compiler comes from
 > [tjs-lang](https://www.npmjs.com/package/tjs-lang).
 
 **See it run:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars, and
