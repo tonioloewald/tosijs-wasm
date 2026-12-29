@@ -279,3 +279,16 @@ wasm function first(xs: Float32Array): f64 { return xs[0] }`
     two.keep(part)
   })
 })
+
+it('doubles given for singles keep their digits, and a write that equals the rounded one is not seen (documented)', async () => {
+  const m = await loadWith(
+    kernelsIn(`wasm function f(xs: Float32Array) { xs[0] = 0
+  xs[1] = 2 }`)
+  )
+  const given = new Float64Array([1e-50, 1.1, 1.1])
+  m.f(given)
+  expect([...given]).toEqual([1e-50, 2, 1.1])
+  const own = new Float32Array([1, 1, 1])
+  m.f(own)
+  expect([...own]).toEqual([0, 2, 1])
+})

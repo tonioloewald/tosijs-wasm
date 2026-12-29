@@ -254,6 +254,10 @@ array, or a plain one.** It is copied in for the call. If the kernel's array is 
 holds one that can't be in it, such as 1.5, or 300 for a `Uint8Array`, the call throws. It is copied back only if the kernel may write it,
 which the compiler finds out by itself, so there is nothing to declare.
 
+If yours holds doubles and the kernel's is a `Float32Array`, only the elements that changed are copied back, so that
+the others keep their digits. An element the kernel sets to exactly what yours was rounded to counts as not changed:
+0 written over 1e-50 leaves 1e-50. Give the kernel an array of its own kind where that matters.
+
 **If you call often with the same data, put it in a `space`.** It stays there, and calls don't copy it:
 
 ```typescript
