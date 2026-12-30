@@ -233,7 +233,9 @@ function $start(): Promise<void> {
   const use = (instance: WebAssembly.Instance) => {
     $compute = instance.exports as unknown as typeof $compute
   }
-  const bytes = Uint8Array.from(atob($BYTES), (c) => c.charCodeAt(0))
+  const text = atob($BYTES)
+  const bytes = new Uint8Array(text.length)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i)
   try {
     use(new WebAssembly.Instance(new WebAssembly.Module(bytes), $imports))
     return Promise.resolve()

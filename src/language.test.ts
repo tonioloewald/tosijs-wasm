@@ -55,6 +55,53 @@ describe('choosing', () => {
     )
   })
 
+  it('`? :` between two cheap values has no branch, and means the same', async () => {
+    const branches = (params: string, body: string) => {
+      const text = `wasm function f(${params}): f64 { ${body} }`
+      const { exports } = compileKernels(kernelsIn(text))
+      return /^\s*if\b/m.test(exports[0]!.wat)
+    }
+    const P = 'a: f64, b: f64'
+    for (const body of [
+      'return a < b ? 1 : 0',
+      'return a < b ? 0 : 1',
+      'return a < b ? a : b',
+      'return a ? a + 1 : b * 2',
+      'return a > 0 ? (b > 0 ? 1 : 2) : 3.5',
+      'let n = 0; n += a <= b ? 1 : 0; n += a ? 1 : 0; return n',
+      'let v: f32 = a < b ? 2.5 : 1; return v',
+      'return a < b ? -1 : -a',
+      'const p = f32x4_splat(1); const q = f32x4_splat(2); const v = a < b ? p : q; return f32x4_extract_lane(v, 3)',
+    ]) {
+      expect(branches(P, body), body).toBe(false)
+      if (!body.includes('f32')) await same(P, body, ...pairs)
+    }
+    // whole numbers that are not 0 or 1 are true as well
+    for (const body of [
+      'return n & 6 ? 1 : 0',
+      'return n ? 1 : 0',
+      'return n ? 0 : 1',
+    ])
+      await same('n: i32', body, [0], [1], [2], [4], [8], [-1])
+    // a side that could fail, or do something, is worked out only if it is chosen
+    await same(
+      'xs: Float64Array, n: i32',
+      'return n < 2 ? xs[n] : -1',
+      [F([3, 4]), 1],
+      [F([3, 4]), 1e9]
+    )
+    await same('n: i32', 'return n == 0 ? 0 : 7 % n', [0], [4])
+    await same(
+      P,
+      'let k = 0; const r = a > b ? (k = 1) : 2; return r * 10 + k',
+      ...pairs
+    )
+    // a test that changes what a side reads comes first
+    await same(P, 'let x = a; return (x = b) > 0 ? x : x + 1', ...pairs)
+    await same(P, 'let n = 1; return (n++ > 0 && a > 0) ? n : n + 10', ...pairs)
+    await same(P, 'let x = 1; return ((x += a) > b ? x : b) + x', ...pairs)
+  })
+
   it('cheap tests are combined without a branch, and mean the same', async () => {
     const whole = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].map((b) => [a, b]))
     // whole numbers that are not 0 or 1: 1 & 2 is 0, and `1 && 2` is true

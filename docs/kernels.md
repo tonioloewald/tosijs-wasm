@@ -226,6 +226,17 @@ from JavaScript that isn't a whole number of 32 bits throws; `n | 0` there makes
 
 Any number can be a condition, as in JavaScript: 0 and `NaN` are false. A comparison gives 1 or 0.
 
+**`? :` doesn't branch when both sides are simple**: variables, numbers, and `+`, `-`, `*` and comparisons of them. An `if`
+always does. A processor guesses which way a branch goes, and a wrong guess costs more than a few sums. So where the
+answer is hard to foresee, count without an `if`. This keeps the elements within a limit:
+
+```typescript
+kept[n] = i
+n += far[i] <= limit ? 1 : 0
+```
+
+Where it nearly always goes one way, an `if` is as good, and skips the work.
+
 ## Four at a time, or two
 
 An `f32x4` is four single-precision numbers handled together, and an `f64x2` is two doubles.

@@ -1268,11 +1268,12 @@ const isYesOrNo = (node: acorn.Expression): boolean =>
     : node.type === 'BinaryExpression' && COMPARISONS.includes(node.operator)
 
 /**
- * Whether the right of `&&` or `||` may be worked out even where JavaScript would skip it: it reads no
- * array, calls nothing, changes nothing and can't fail. Then the two sides are combined without a branch,
- * which the processor can't guess wrong. The starfield's `plot`, which asks whether a star is in the
- * picture, takes a sixth less time for it (board #6045). A nested `if` stays a branch, for a kernel whose
- * test nearly always goes one way.
+ * Whether the right of `&&` or `||`, or a side of `? :`, may be worked out even where JavaScript would skip
+ * it: it reads no array, calls nothing, changes nothing and can't fail. Then there is no branch, which the
+ * processor could guess wrong. The starfield's `plot`, which asks whether a star is in the
+ * picture, takes a sixth less time for it (board #6045), and a search for the nearest triangle a fifth less for
+ * its `n += near ? 1 : 0` (board #6164). An `if` stays a branch, for a kernel whose test nearly always goes one
+ * way.
  */
 const isCheap = (node: acorn.Node): boolean => {
   const n = node as any
@@ -1288,10 +1289,25 @@ const isCheap = (node: acorn.Node): boolean => {
       )
     case 'LogicalExpression':
       return isCheap(n.left) && isCheap(n.right)
+    case 'UnaryExpression':
+      return ['-', '!'].includes(n.operator) && isCheap(n.argument)
+    case 'ConditionalExpression':
+      return isCheap(n.test) && isCheap(n.consequent) && isCheap(n.alternate)
     default:
       return false
   }
 }
+
+/** Whether working `node` out changes a variable. */
+const changesOne = (node: unknown): boolean =>
+  Array.isArray(node)
+    ? node.some(changesOne)
+    : !!node &&
+      typeof node === 'object' &&
+      (['AssignmentExpression', 'UpdateExpression'].includes(
+        (node as acorn.Node).type
+      ) ||
+        Object.values(node).some(changesOne))
 
 /** An expression as a condition: 1 where JavaScript would take it as true, 0 where not. */
 function compileCondition(
@@ -1845,15 +1861,24 @@ function compileExpression(
 
     case 'ConditionalExpression': {
       const type = inferExprType(node, ctx)
-      return [
-        ...compileCondition(node.test, ctx),
-        Op.if,
-        Type[type],
-        ...compileAs(node.consequent, type, ctx, 'one side of `? :`'),
-        Op.else,
-        ...compileAs(node.alternate, type, ctx, 'one side of `? :`'),
-        Op.end,
-      ]
+      const { test, consequent, alternate } = node
+      const asked = compileCondition(test, ctx)
+      const [yes, no] = [consequent, alternate].map((side) =>
+        compileAs(side, type, ctx, 'one side of `? :`')
+      )
+      const is = (side: acorn.Node, value: number) =>
+        side.type === 'Literal' && (side as acorn.Literal).value === value
+      if (
+        type === 'i32' &&
+        isYesOrNo(test) &&
+        is(consequent, 1) &&
+        is(alternate, 0)
+      )
+        return asked
+      // The sides come first on the stack, so the test may not change what they read.
+      if (isCheap(consequent) && isCheap(alternate) && !changesOne(test))
+        return [...yes, ...no, ...asked, Op.select]
+      return [...asked, Op.if, Type[type], ...yes, Op.else, ...no, Op.end]
     }
 
     case 'LogicalExpression': {
