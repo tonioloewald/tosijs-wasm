@@ -989,11 +989,7 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
   switch (node.type) {
     case 'ExpressionStatement': {
       // Expression statement - compile and drop result
-      const expr = (node as acorn.ExpressionStatement).expression
-      notUsed(expr)
-      const exprCode = compileExpression(expr, ctx)
-      // Drop the result since this is a statement (value not used)
-      return [...exprCode, Op.drop]
+      return compileUnused((node as acorn.ExpressionStatement).expression, ctx)
     }
 
     case 'ReturnStatement': {
@@ -1179,14 +1175,12 @@ function compileLoop(
   ctx: CompileContext
 ): number[] {
   const code: number[] = []
-  if (node.type === 'ForStatement')
-    for (const part of [node.init, node.update])
-      if (part && part.type !== 'VariableDeclaration') notUsed(part)
   if (node.type === 'ForStatement' && node.init)
-    code.push(
-      ...(node.init.type === 'VariableDeclaration'
+    append(
+      code,
+      node.init.type === 'VariableDeclaration'
         ? compileStatement(node.init, ctx)
-        : [...compileExpression(node.init, ctx), Op.drop])
+        : compileUnused(node.init, ctx)
     )
   const leave = node.test
     ? [...compileCondition(node.test, ctx), Op.i32_eqz, Op.br_if, 1]
@@ -1209,7 +1203,7 @@ function compileLoop(
 
   if (node.type === 'DoWhileStatement') append(code, leave)
   if (node.type === 'ForStatement' && node.update)
-    code.push(...compileExpression(node.update, ctx), Op.drop)
+    append(code, compileUnused(node.update, ctx))
   code.push(Op.br, 0, Op.end, Op.end)
   return code
 }
@@ -1262,6 +1256,30 @@ function notUsed(node: acorn.Expression): void {
     notUsed(node.consequent)
     notUsed(node.alternate)
   }
+}
+
+/** Whether this is a call of something that gives nothing. The code for it ends in a 0, for a `drop`. */
+const givesNothing = (node: acorn.Expression, ctx: CompileContext): boolean => {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier')
+    return false
+  const { name } = node.callee
+  const fn = ctx.moduleFunctions.get(name)
+  return fn ? !fn.returns : name in SIMD && name.endsWith('_store')
+}
+
+/**
+ * An expression that is there for what it does. Nobody reads its value, so it isn't saved, and nothing is left to
+ * drop (board #6164).
+ */
+function compileUnused(node: acorn.Expression, ctx: CompileContext): number[] {
+  notUsed(node)
+  if (node.type === 'AssignmentExpression')
+    return compileAssignment(node, ctx, false)
+  if (node.type === 'UpdateExpression') return compileUpdate(node, ctx, false)
+  if (node.type === 'SequenceExpression')
+    return node.expressions.flatMap((one) => compileUnused(one, ctx))
+  const code = compileExpression(node, ctx)
+  return givesNothing(node, ctx) ? code.slice(0, -2) : [...code, Op.drop]
 }
 
 /** Whether a condition compiles to exactly 0 or 1. A number doesn't: 1 & 2 is 0, but `1 && 2` is true. */
@@ -1915,14 +1933,9 @@ function compileExpression(
     case 'SequenceExpression': {
       const seq = node as acorn.SequenceExpression
       const code: number[] = []
-      seq.expressions.slice(0, -1).forEach(notUsed)
-      for (let i = 0; i < seq.expressions.length; i++) {
-        code.push(...compileExpression(seq.expressions[i], ctx))
-        // Drop all but last value
-        if (i < seq.expressions.length - 1) {
-          code.push(Op.drop)
-        }
-      }
+      for (const one of seq.expressions.slice(0, -1))
+        append(code, compileUnused(one, ctx))
+      append(code, compileExpression(seq.expressions.at(-1)!, ctx))
       return code
     }
 
@@ -2192,7 +2205,8 @@ function compileUnaryExpr(
 /** Compile an assignment expression */
 function compileAssignment(
   node: acorn.AssignmentExpression,
-  ctx: CompileContext
+  ctx: CompileContext,
+  used = true
 ): number[] {
   // Handle array element assignment: arr[i] = value
   if (node.left.type === 'MemberExpression') {
@@ -2200,7 +2214,8 @@ function compileAssignment(
       node.left as acorn.MemberExpression,
       node.right as acorn.Expression,
       node.operator,
-      ctx
+      ctx,
+      used && 'new'
     )
   }
 
@@ -2239,7 +2254,8 @@ function compileAssignment(
         operator: '=',
         right: { ...long, start, end, left, right } as acorn.BinaryExpression,
       },
-      ctx
+      ctx,
+      used
     )
   }
 
@@ -2273,7 +2289,11 @@ function compileAssignment(
       : resultOf(operator, type, put) === 'f64')
   )
     ctx.wide.add(local.declared)
-  const set = [Op.local_tee, ...encodeULEB128(local.index)] // which also gives the value
+  // `local.tee` also gives the value
+  const set = [
+    used ? Op.local_tee : Op.local_set,
+    ...encodeULEB128(local.index),
+  ]
   if (plain) {
     if (type === 'i32' && !whole && !local.said)
       return [...compileExpression(right, ctx), ...set]
@@ -2303,7 +2323,8 @@ function arithmeticOf(
 /** Compile an update expression (++, --) */
 function compileUpdate(
   node: acorn.UpdateExpression,
-  ctx: CompileContext
+  ctx: CompileContext,
+  used = true
 ): number[] {
   if (node.argument.type === 'MemberExpression') {
     const { start, end } = node
@@ -2313,7 +2334,7 @@ function compileUpdate(
       one as acorn.Literal,
       node.operator === '++' ? '+=' : '-=',
       ctx,
-      !node.prefix
+      used && (node.prefix ? 'new' : 'old')
     )
   }
   if (node.argument.type !== 'Identifier') {
@@ -2350,9 +2371,28 @@ function compileUpdate(
     'i32',
     ctx
   )
+  if (!used) return [...stepped, Op.local_set, ...encodeULEB128(local.index)]
   return node.prefix
     ? [...stepped, Op.local_tee, ...encodeULEB128(local.index)]
     : [...get, ...stepped, Op.local_set, ...encodeULEB128(local.index)] // the value it had
+}
+
+/** The index, if it is a whole number written out, or a constant that is one. */
+function writtenIndex(
+  node: acorn.Expression,
+  ctx: CompileContext
+): number | undefined {
+  const value =
+    node.type === 'Literal'
+      ? node.value
+      : node.type === 'Identifier'
+      ? getConstant(ctx, node.name)?.value
+      : undefined
+  return typeof value === 'number' &&
+    value >= 0 &&
+    inferExprType(node, ctx) === 'i32'
+    ? value
+    : undefined
 }
 
 /** Which array and element `xs[i]` is, and the code for its address. */
@@ -2384,16 +2424,24 @@ function compileElement(
   }
   ctx.needsMemory = true
   const index = node.property as acorn.Expression
+  const array = [Op.local_get, ...encodeULEB128(getLocal(ctx, name)!.index)]
+  const bytes = info.bytesPerElement
+  const at = writtenIndex(index, ctx)
+  if (at !== undefined && at * bytes < 2 ** 31)
+    return {
+      name,
+      info,
+      address: at
+        ? [...array, Op.i32_const, ...encodeSLEB128(at * bytes), Op.i32_add]
+        : array,
+    }
   return {
     name,
     info,
     address: [
-      Op.local_get,
-      ...encodeULEB128(getLocal(ctx, name)!.index),
+      ...array,
       ...compileAs(index, 'i32', ctx, `the index of \`${name}\``),
-      ...(info.bytesPerElement > 1
-        ? [Op.i32_const, ...encodeSLEB128(info.bytesPerElement), Op.i32_mul]
-        : []),
+      ...(bytes > 1 ? [Op.i32_const, Math.log2(bytes), Op.i32_shl] : []),
       Op.i32_add,
     ],
   }
@@ -2411,14 +2459,15 @@ function compileArrayAccess(
 
 /**
  * Compile array element store: arr[i] = value, arr[i] += value. The place is worked out before the
- * value, as in JavaScript, and what it gives is the value before it was made to fit the array.
+ * value, as in JavaScript, and what it gives is the value before it was made to fit the array, or for `xs[i]++`
+ * the one that was there, or nothing.
  */
 function compileArrayStore(
   target: acorn.MemberExpression,
   value: acorn.Expression,
   assignment: string,
   ctx: CompileContext,
-  givesOld = false // `xs[i]++` gives what was there
+  gives: 'new' | 'old' | false
 ): number[] {
   const element = compileElement(target, ctx)
   if (!element) return []
@@ -2434,7 +2483,7 @@ function compileArrayStore(
     const at = ownLocal(ctx, 'i32')
     start.push(Op.local_tee, ...at)
     const old = [Op.local_get, ...at, info.loadOp, 0, 0]
-    if (givesOld) {
+    if (gives === 'old') {
       had = ownLocal(ctx, info.elementType)
       old.push(Op.local_tee, ...had)
     }
@@ -2446,18 +2495,17 @@ function compileArrayStore(
     if (wide) code.push(...asDouble(operator, again))
     type = typeOf(operator, target, value, ctx)
   }
-  const stored = ownLocal(ctx, type)
+  const stored = gives === 'new' ? ownLocal(ctx, type) : undefined
+  const given = had ?? stored
   return [
     ...start,
     ...code,
-    Op.local_tee,
-    ...stored,
+    ...(stored ? [Op.local_tee, ...stored] : []),
     ...convert(type, info.elementType, ctx, `\`${name}\``),
     info.storeOp,
     0,
     0,
-    Op.local_get,
-    ...(had ?? stored),
+    ...(given ? [Op.local_get, ...given] : []),
   ]
 }
 
@@ -2468,10 +2516,7 @@ function compileCall(
 ): number[] {
   const called = node.callee.type === 'Identifier' ? node.callee.name : ''
   const fn = ctx.moduleFunctions.get(called)
-  if (
-    !NOT_USED.has(node) &&
-    (fn ? !fn.returns : called in SIMD && called.endsWith('_store'))
-  )
+  if (!NOT_USED.has(node) && givesNothing(node, ctx))
     ctx.errors.push(`\`${called}\` gives nothing, so its value can't be used`)
 
   // Handle Math.xxx calls

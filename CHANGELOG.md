@@ -14,6 +14,8 @@ that compiled before still do, and give the same answers.
 - **`? :` between two simple values has no branch any more**, so `n += far[i] <= limit ? 1 : 0` is as fast as it looks. A
   search for the nearest triangle that does this took 18% less in Chrome. An `if` is still a branch.
 - **A module loads faster**: it is decoded in half the time, 0.3 ms less for one of 13 kB.
+- **Modules are smaller**, one of 13 kB by 9%: a value that nobody reads isn't saved any more, and the place of `xs[2]` is
+  worked out when it is compiled.
 - **Large kernels start a little faster.** A variable that is done with gives its place to another. One set of kernels with
   many variables took 5% less on its first call in Chrome; later calls are the same.
 

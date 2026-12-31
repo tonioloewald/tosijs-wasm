@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { compileKernels } from './compiler'
+import { readKernels } from './read'
 import {
   asJavaScript,
   kernelsIn,
@@ -250,6 +251,54 @@ describe('storing', () => {
       'let i = 0\n xs[i] = (i = 1)\n xs[i++] += i\n return i',
       [F([0, 10, 20])]
     )
+  })
+
+  it('keeps no value that nobody reads, and does the same (board #6164)', async () => {
+    const wat = (params: string, body: string) =>
+      compileKernels(kernelsIn(`wasm function f(${params}): f64 { ${body} }`))
+        .exports[0]!.wat
+    const P = 'xs: Float64Array, n: i32, a: f64'
+    const call = () => [F([3, 4, 5, 6]), 3, 1.5]
+    for (const body of [
+      'xs[1] = a; return 0',
+      'xs[n] = a; xs[0] += a; xs[n] *= 2; return a',
+      'xs[n]++; --xs[0]; return 0',
+      'let i = n; i++; --i; i += 2; i = i - 1; return i',
+      'let s = 0; for (let i = 0; i < n; i++) s += xs[i]; return s',
+      'let i = 0, j = n; for (i = 1, j = 2; i < n; i++, j--) xs[i] = j; return i * 10 + j',
+      'let i = 0; while (i < n) { xs[i] = xs[i + 1]; i++ } return i',
+      'let i = 0; do { xs[i] -= a; i += 1 } while (i < n); return i',
+    ]) {
+      expect(wat(P, body), body).not.toMatch(
+        /drop|local\.tee \$L\d+\n\s*(end|br)/
+      )
+      await same(P, body, call())
+    }
+    // a value that is read is still there, also where only a part of it isn't
+    for (const body of [
+      'const old = xs[n]++; return old * 100 + xs[n]',
+      'let i = n; const old = i++; const now = ++i; return old * 10 + now',
+      'let i = 0, k = 0; k = (i++, i++, i); return k * 10 + i',
+      'let i = 0; a > 1 && i++; a > 2 || (i += 10); a > 1 ? i++ : (i += 100); return i',
+      'return (xs[0] = a) + (xs[1] += a) + xs[0] + xs[1]',
+    ])
+      await same(P, body, call(), [F([1, 2, 3, 4]), 2, 0.5])
+  })
+
+  it('an index that is written out is worked out when it is compiled', async () => {
+    const text = `const LAST = 3
+export function f(xs: Float64Array, bytes: Uint8Array): f64 {
+  xs[LAST] = xs[0] + xs[2]
+  bytes[LAST] = bytes[1]
+  return xs[LAST] + bytes[LAST]
+}`
+    const { exports } = compileKernels(readKernels(text).kernels)
+    expect(exports[0]!.wat).not.toMatch(/i32\.(mul|shl)/)
+    const { f } = await loadFile(text)
+    const xs = F([1, 2, 4, 0]),
+      bytes = new Uint8Array([9, 7, 9, 9])
+    expect(f(xs, bytes)).toBe(12)
+    expect([...xs, ...bytes]).toEqual([1, 2, 4, 5, 9, 7, 9, 7])
   })
 
   it('and gives the value stored', async () => {
