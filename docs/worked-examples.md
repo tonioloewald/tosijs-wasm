@@ -196,14 +196,14 @@ const show = (cells, tag = 'td') =>
     one.textContent = cell
     results.rows[i].append(one)
   })
-// The middle of many runs, each long enough for a coarse clock.
-const time = (job) => {
+// The middle of many runs, each long enough for a coarse clock. It calls the function itself: see below for why.
+const time = (job, ...given) => {
   const runs = []
   for (let i = 0; i < 9; i++) {
     let n = 0
     const start = performance.now()
     do {
-      job()
+      job(...given)
       n++
     } while (performance.now() - start < 12)
     runs.push((performance.now() - start) / n)
@@ -226,9 +226,9 @@ button.addEventListener('click', async () => {
     await new Promise((done) => setTimeout(done, 30))
     if (!preview.isConnected) return room.free()
     const times = [
-      time(() => withIf(numbers, N, limit, lists[0])),
-      time(() => withoutIf(numbers, N, limit, lists[1])),
-      time(() => under(xs, N, limit, list)),
+      time(withIf, numbers, N, limit, lists[0]),
+      time(withoutIf, numbers, N, limit, lists[1]),
+      time(under, xs, N, limit, list),
     ]
     const count = under(xs, N, limit, list)
     const same =
@@ -267,7 +267,20 @@ order, it is wrong half the time.
 **So don't make it guess.** Write every number in the list, and move on only if it belonged there. That is more
 work, and in our measurements it was eight times faster, in plain JavaScript. The kernel does the same for four at a time.
 
-**What to take from it:** the change that mattered needed no tool.
+**But in JavaScript it is the browser that decides.** You can write the loop without a branch, and Chrome may still put one in. We found out
+by accident. When we called the same function through a new arrow function each time, `time(() => withoutIf(...))`, Chrome was as
+fast as before for the first two. From the third on it had a branch again:
+
+| half of a million numbers, in Chrome | called directly | through a third arrow function, or later |
+| --- | --- | --- |
+| with `if` | 3.8 to 4.0 ms | 3.9 ms |
+| without | 0.5 ms | **7.3 ms** |
+
+And `k += xs[i] < limit ? 1 : 0`, which says the same as `k += +(xs[i] < limit)`, had a branch from the start. A kernel is compiled as it is
+written, so it does the same thing on every call.
+
+**What to take from it:** the change that mattered needed no tool. If you have to be sure that it stays that way, a kernel is
+how.
 
 ## Where the numbers are from
 

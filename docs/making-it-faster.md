@@ -37,7 +37,8 @@ Now make what is left easy for the machine:
 - **Allocate nothing in the loop.** No strings for keys, no `Map` of small things, no `[x, y, z]` for each point.
 - **Put numbers in typed arrays**, in the order in which they are read.
 - **Get rid of unpredictable branches.** `list[k] = i; k += +(x < limit)` has no `if` for the processor to guess wrong. If a test nearly
-  always goes the same way, leave it alone.
+  always goes the same way, leave it alone. Measure it the way it will be called: the browser
+  [can put the branch back](https://wasm.tosijs.net/worked-examples/#which-are-under-the-limit).
 - **Mind the first call.** This kind of function is often called only once, and code that hasn't run yet is slow. Building
   everything in advance can cost more than it saves.
 
