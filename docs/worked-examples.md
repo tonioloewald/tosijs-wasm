@@ -148,7 +148,8 @@ for slow loops. Run it, then change the kernel or the limits.
 import { load } from 'tosijs-wasm/demo'
 
 const N = 1000000 // numbers from 0 to 1, in no order
-const LIMITS = [0.03, 0.5, 0.95] // so this part of them is under it
+// This part of them is under it. Rounded to singles, as the kernel's `limit: f32` is, or they are not quite the same question.
+const LIMITS = [0.03, 0.5, 0.95].map(Math.fround)
 
 const { under, space } = await load(`
 /** Lists which of xs are under the limit. Returns how many. */

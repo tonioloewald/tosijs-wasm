@@ -49,21 +49,22 @@ it('vector search finds the row JavaScript finds', async () => {
 })
 
 it('which are under the limit: the kernel lists what JavaScript lists', async () => {
-  const { under, withIf, withoutIf } = await example(
+  const { under, withIf, withoutIf, LIMITS } = await example(
     'worked-examples',
     'const button =',
-    ['under', 'withIf', 'withoutIf']
+    ['under', 'withIf', 'withoutIf', 'LIMITS']
   )
+  // the page's own, as it gives them: one that a single can't hold is another number in the kernel
   for (const n of [0, 1, 3, 4, 7, 1000, 1003])
-    for (const limit of [-1, 0, 0.03, 0.5, 0.95, 2]) {
+    for (const limit of [-1, 0, 2, ...LIMITS]) {
       const xs = Float32Array.from({ length: n }, (_, i) =>
         i % 50 === 7 ? NaN : i % 50 === 9 ? Math.fround(limit) : random()
       )
       const lists = [under, withIf, withoutIf].map((f) => {
         const list = new Int32Array(n)
-        return [...list.subarray(0, f(xs, n, Math.fround(limit), list))]
+        return [...list.subarray(0, f(xs, n, limit, list))]
       })
-      const want = [...xs.keys()].filter((i) => xs[i] < Math.fround(limit))
+      const want = [...xs.keys()].filter((i) => xs[i] < limit)
       for (const list of lists) expect(list).toEqual(want)
     }
 })

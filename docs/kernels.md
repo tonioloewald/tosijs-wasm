@@ -210,6 +210,10 @@ JavaScript, so it is an `f64`, unless it moves by a number written out that is 1
 with an `i32`, is done in singles, where JavaScript would do it in doubles. An `f64` on either side makes it
 JavaScript's.
 
+A number given for an `f32` parameter becomes a single too. With `limit: f32`, `xs[i] < limit` for a limit of 0.95 compares with
+0.94999999, so an element that is exactly that isn't under it. To compare with JavaScript, give both
+`Math.fround(limit)`, or say `limit: f64`.
+
 **A variable holds what is put in it.** One that starts with a whole number is an `i32` as long as only
 whole numbers are put in it, and an `f64` if a fraction may be. So `let s = 0` will do for a sum, and a
 counter is still fast. In the same way one that starts with an element of a `Float32Array` is an `f32` until
