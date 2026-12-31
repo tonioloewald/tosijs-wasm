@@ -90,6 +90,27 @@ trousers are on a real body, the last is made up.
 | the old grid, without strings, sets and small arrays | 107 | 11.8 | 275 |
 | the original | 430 | 35 (another session) | 1,680 (another session) |
 
+## Other times on the site
+
+For [the worked examples](https://wasm.tosijs.net/worked-examples/), in the same way.
+
+The top, 6,240 points on the real body, medians of 16. The first call is with loading:
+
+| | first call | sixth |
+| --- | --- | --- |
+| before | 429.8 | 418.2 |
+| JavaScript 1 | 10.3 | 5.4 |
+| tosijs-wasm 2, with the compiler of 0.2.1 | 8.0 | 3.3 |
+| AssemblyScript 3 | 5.4 | 3.1 |
+
+tosijs-3d's whole `boneHeat`, with `visible`, and the one an agent wrote (board card #6149), first and sixth call, medians of 3 or 4 on a
+busy machine:
+
+| | tosijs-3d's, 28 December | the agent's |
+| --- | --- | --- |
+| 11,671 vertices | 134 / 107 | 89 / 48 |
+| 46,635 vertices | 598 / 552 | 247 / 230 |
+
 ## What each did
 
 All nine replaced the grid with a tree of boxes. All six with a tool look in singles, four at a time, and settle what is left in doubles with

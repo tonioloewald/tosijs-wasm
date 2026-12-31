@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { ARRAY_TYPES } from './compiler'
+import { ARRAY_TYPES, compileKernels } from './compiler'
 import { writeModule } from './module'
+import { readKernels } from './read'
 import { corpus, kernelsIn, load, loadWith } from './kernels.probe'
 
 const DOUBLE = `wasm function double(xs: Float32Array, n: i32): f64 {
@@ -331,6 +332,61 @@ wasm function single(xs: Float32Array): f64 { return xs[0] }`)
     expect(m.f(-1)).toBe(-1)
   })
 
+  it('compiles operators inside each other in no time, however deep', async () => {
+    const deep = (wrap: (inner: string) => string, n = 60) => {
+      let text = 'n'
+      for (let i = 0; i < n; i++) text = wrap(text)
+      return text
+    }
+    const wraps: [string, (inner: string) => string][] = [
+      ...'+ - * / % | & ^ << >> >>>'
+        .split(' ')
+        .flatMap((op): [string, (inner: string) => string][] => [
+          [`x ${op} 3`, (x) => `(${x} ${op} 3)`],
+          [`3 ${op} x`, (x) => `(3 ${op} ${x})`],
+        ]),
+      ...['<', '==', '&&', '||'].map((op): [string, (x: string) => string] => [
+        op,
+        (x) => `(${x} ${op} 3)`,
+      ]),
+      ...['-', '!', '~'].map((op): [string, (x: string) => string] => [
+        op,
+        (x) => `${op}(${x})`,
+      ]),
+      ['!(n > 1 && x)', (x) => `!(n > 1 && ${x})`],
+      ['x ? 1 : 2', (x) => `(${x} ? 1 : 2)`],
+      ['n ? x : 2', (x) => `(n ? ${x} : 2)`],
+      ['n ? 2 : x', (x) => `(n ? 2 : ${x})`],
+      ['a = x', (x) => `(a = ${x})`],
+      ['a += x', (x) => `(a += ${x})`],
+      ['a >>>= x', (x) => `(a >>>= ${x})`],
+      ['xs[x]', (x) => `xs[${x} & 1]`],
+      ['xs[0] += x', (x) => `(xs[0] += ${x})`],
+      ['xs[0] ^= x', (x) => `(xs[0] ^= ${x})`],
+      ['x, 1', (x) => `(${x}, 1)`],
+      ['1, x', (x) => `(1, ${x})`],
+      ...['abs', 'floor', 'trunc', 'sqrt', 'clz32'].map(
+        (f): [string, (x: string) => string] => [f, (x) => `Math.${f}(${x})`]
+      ),
+      ['min', (x) => `Math.min(${x}, 4)`],
+      ['max', (x) => `Math.max(4, ${x})`],
+    ]
+    for (const [name, wrap] of wraps) {
+      const body = `let a = 1; return ${deep(wrap)}`
+      const { results } = compileKernels([
+        {
+          id: 'f',
+          name: 'f',
+          params: ['xs: Int32Array', 'n: i32'],
+          returnType: 'f64',
+          body,
+        },
+      ])
+      // some are refused, with a name; none takes for ever, or makes what the engine won't have
+      expect(results[0]!.error ?? '', name).not.toContain('compiler bug')
+    }
+  })
+
   it('refuses text that would become code', () => {
     const kernel = {
       id: 'f',
@@ -342,8 +398,41 @@ wasm function single(xs: Float32Array): f64 { return xs[0] }`)
     expect(() => writeModule([kernel], { constants: { 'x=1;//': 1 } })).toThrow(
       /x=1;\/\//
     )
+    const run = '(globalThis.X = 1)'
+    for (const value of [run, { toString: () => run }, null, [1], true])
+      expect(() =>
+        writeModule([kernel], { constants: { A: value as any } })
+      ).toThrow(/`A` is an exported constant, and has to be a number/)
+    for (const body of [
+      `return 1.0 } ${run}; {`,
+      `return 1.0 }; function g() { return 2.0`,
+    ])
+      expect(() => writeModule([{ ...kernel, body }])).toThrow(
+        /closes its function/
+      )
     const text = writeModule([{ ...kernel, comment: '*/ globalThis.X = 1 /*' }])
     expect(text).not.toContain('*/ globalThis')
+  })
+
+  it('names the kernel when the engine refuses what was compiled', () => {
+    const { validate } = WebAssembly
+    const kernels = readKernels(
+      'export function one(): f64 { return 1 }\n\nexport function two(): f64 { return 2 }'
+    ).kernels
+    try {
+      WebAssembly.validate = () => false
+      expect(() => writeModule(kernels, { from: 'a.kernels.ts' })).toThrow(
+        /^a\.kernels\.ts:1: `one`: emitted invalid WebAssembly.*\na\.kernels\.ts:3: `two`: emitted/
+      )
+      // each of them alone is right, and together they aren't
+      let calls = 0
+      WebAssembly.validate = () => ![1, 4].includes(++calls)
+      expect(() => writeModule(kernels, { from: 'a.kernels.ts' })).toThrow(
+        /`one`: emitted invalid WebAssembly with no single kernel/
+      )
+    } finally {
+      WebAssembly.validate = validate
+    }
   })
 
   // The library this is for emits with tsc, file by file, and commits what was written.

@@ -66,6 +66,9 @@ export function writeModule(
     if (name.startsWith('$'))
       throw wrong(`\`${name}\`: an exported constant can't start with a $`)
     check(name, 'constant')
+    // its value is written into the module, where text would run
+    if (typeof constants[name] !== 'number')
+      throw wrong(`\`${name}\` is an exported constant, and has to be a number`)
   }
   if (kernels.every((k) => k.internal)) throw wrong('no kernel is exported')
   const compiled = compileKernels(kernels)

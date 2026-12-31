@@ -745,7 +745,19 @@ interface CompileContext {
   /** How many blocks are open here: a branch says how many of them it leaves. */
   nesting: number
   /** For each loop round this, how many were open just inside the block that ends it, or its turn. */
-  loops: { break: number; continue: number; broken: boolean }[]
+  loops: {
+    break: number
+    continue: number
+    broken: boolean
+    /** The variables that are new on each turn: those declared in its body. */
+    fresh: Set<string>
+  }[]
+  /** The variable or array that what is being compiled is put in. */
+  into?: string
+  /** For each variable and array, the names that are read to make what is put in it. */
+  madeOf: Map<string, Set<string>>
+  /** The types found so far. Asked again for each part, one inside sixty others took for ever. */
+  types: WeakMap<acorn.Node, WasmValueType>
   /** Whether we need to import Math functions */
   needsMathImports: Set<string>
   /** Whether we need memory */
@@ -802,7 +814,7 @@ function createContext(
   moduleFunctions: Map<string, ModuleFunctionSig>,
   body: Pick<
     CompileContext,
-    'fractional' | 'wide' | 'said' | 'source' | 'constants'
+    'fractional' | 'wide' | 'said' | 'source' | 'constants' | 'madeOf'
   >
 ): CompileContext {
   const ctx: CompileContext = {
@@ -829,6 +841,7 @@ function createContext(
     moduleFunctions,
     writes: new Set(),
     handsOn: [],
+    types: new WeakMap(),
   }
 
   // Add params to locals map
@@ -949,12 +962,15 @@ function compileStatements(
   const last = new Map<string, acorn.Statement>()
   for (const statement of statements)
     eachName(statement, (name) => last.set(name, statement))
-  const declared = declaredIn(statements)
+  const done = new Map<acorn.Statement, string[]>()
+  for (const name of new Set(declaredIn(statements))) {
+    const statement = last.get(name)!
+    done.set(statement, [...(done.get(statement) ?? []), name])
+  }
   const code: number[] = []
   for (const statement of statements) {
     append(code, compileStatement(statement, ctx))
-    for (const name of declared) {
-      if (last.get(name) !== statement) continue
+    for (const name of done.get(statement) ?? []) {
       const index = ctx.locals.get(name)?.index
       const at = ctx.named.findIndex((l) => l.index === index)
       if (at >= 0) ctx.free.push(...ctx.named.splice(at, 1))
@@ -1038,6 +1054,13 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
             ctx.errors.push(
               `\`${name}\` is an i32, so it needs a value: with none it is NaN`
             )
+          if (said && isVector(said)) {
+            ctx.errors.push(
+              `\`${name}\` is an ${said}, so it needs a value: start with ${said}_splat(0)`
+            )
+            declareLocal(ctx, name, said, { declared: declarator, said: true })
+            continue
+          }
         }
         // A whole number to start with, and a fraction later, or a single and then a double: it has to
         // hold both.
@@ -1048,7 +1071,9 @@ function statementCode(node: acorn.Statement, ctx: CompileContext): number[] {
             ? 'f64'
             : from)
         const value = init
-          ? compileAs(init, type, ctx, `\`${name}\``)
+          ? puttingIn(name, ctx, () =>
+              compileAs(init, type, ctx, `\`${name}\``)
+            )
           : [Op.f64_const, ...encodeF64(NaN), ...convert('f64', type, ctx, '')]
         const index = declareLocal(ctx, name, type, {
           declared: declarator,
@@ -1194,6 +1219,7 @@ function compileLoop(
     break: ctx.nesting - 2,
     continue: ctx.nesting,
     broken: false,
+    fresh: declaredWithin(node.body),
   })
   append(code, compileStatement(node.body, ctx))
   const { broken } = ctx.loops.pop()!
@@ -1289,34 +1315,117 @@ const isYesOrNo = (node: acorn.Expression): boolean =>
     : node.type === 'BinaryExpression' && COMPARISONS.includes(node.operator)
 
 /**
- * Whether the right of `&&` or `||`, or a side of `? :`, may be worked out even where JavaScript would skip
- * it: it reads no array, calls nothing, changes nothing and can't fail. Then there is no branch, which the
- * processor could guess wrong. The starfield's `plot`, which asks whether a star is in the
- * picture, takes a sixth less time for it (board #6045), and a search for the nearest triangle a fifth less for
- * its `n += near ? 1 : 0` (board #6164). An `if` stays a branch, for a kernel whose test nearly always goes one
- * way.
+ * How many operations an expression takes, if it may be worked out even where JavaScript would skip it: it reads
+ * no array, calls nothing, changes nothing and can't fail. Infinity if it may not.
  */
-const isCheap = (node: acorn.Node): boolean => {
+const work = (node: acorn.Node): number => {
   const n = node as any
   switch (n.type) {
     case 'Identifier':
     case 'Literal':
-      return true
+      return 0
     case 'BinaryExpression':
-      return (
-        ['+', '-', '*', ...COMPARISONS].includes(n.operator) &&
-        isCheap(n.left) &&
-        isCheap(n.right)
-      )
+      return ['+', '-', '*', ...COMPARISONS].includes(n.operator)
+        ? 1 + work(n.left) + work(n.right)
+        : Infinity
     case 'LogicalExpression':
-      return isCheap(n.left) && isCheap(n.right)
+      return 1 + work(n.left) + work(n.right)
     case 'UnaryExpression':
-      return ['-', '!'].includes(n.operator) && isCheap(n.argument)
+      return ['-', '!'].includes(n.operator) ? 1 + work(n.argument) : Infinity
     case 'ConditionalExpression':
-      return isCheap(n.test) && isCheap(n.consequent) && isCheap(n.alternate)
+      return 1 + work(n.test) + work(n.consequent) + work(n.alternate)
     default:
-      return false
+      return Infinity
   }
+}
+
+/**
+ * Whether the right of `&&` or `||` may be worked out where JavaScript would skip it. Then there is no branch,
+ * which the processor could guess wrong. The starfield's `plot`, which asks whether a star is in
+ * the picture, takes a sixth less time for it (board #6045).
+ */
+const isCheap = (node: acorn.Node): boolean => work(node) < Infinity
+
+/**
+ * The most operations that the two sides of a `? :` may take together to be both worked out, without a branch. In
+ * Chrome, up to here it is as fast as a branch that is always guessed right, and up to five times faster than
+ * one that isn't. With twice as many it is a third slower than the first (board #6199).
+ */
+const LITTLE = 4
+
+/** Compiles what is put in a variable, or in an array. */
+function puttingIn<T>(
+  name: string | undefined,
+  ctx: CompileContext,
+  compile: () => T
+): T {
+  const { into } = ctx
+  ctx.into = name
+  const code = compile()
+  ctx.into = into
+  return code
+}
+
+/** For each variable and array in `node`, the names that are read to make what is put in it. */
+function whatMakes(
+  node: unknown,
+  made = new Map<string, Set<string>>()
+): Map<string, Set<string>> {
+  if (!node || typeof node !== 'object') return made
+  const put = (to: acorn.Node, value: acorn.Node) => {
+    const name = nameOf(to)
+    if (name === undefined) return
+    if (!made.has(name)) made.set(name, new Set())
+    eachName(value, (from) => made.get(name)!.add(from))
+  }
+  const { type, left, right, id, init } = node as any
+  if (type === 'AssignmentExpression') put(left, right)
+  if (type === 'VariableDeclarator' && init) put(id, init)
+  for (const part of Object.values(node)) whatMakes(part, made)
+  return made
+}
+
+/** The variables declared anywhere in it. */
+function declaredWithin(node: unknown, names = new Set<string>()): Set<string> {
+  if (!node || typeof node !== 'object') return names
+  const { type, id } = node as acorn.VariableDeclarator
+  if (type === 'VariableDeclarator' && id.type === 'Identifier')
+    names.add(id.name)
+  for (const part of Object.values(node)) declaredWithin(part, names)
+  return names
+}
+
+/** The variable, or the array of an element. */
+const nameOf = (node: any): string | undefined =>
+  node.type === 'Identifier'
+    ? node.name
+    : node.type === 'MemberExpression' && node.object.type === 'Identifier'
+    ? node.object.name
+    : undefined
+
+/**
+ * Whether a test in a loop needs what it settled on the last turn: `s = s + x > 1000 ? 0 : s + x`. Without a branch
+ * each turn would wait for the one before it. With one, the processor guesses and goes on, and such a guess is
+ * nearly always right: a wrapping sum takes a third of the time (board #6199). Something has to last from
+ * one turn to the next for that, so not `let t = xs[i]; t = t < 0 ? 0 : t`.
+ */
+function waitsForItself(test: acorn.Expression, ctx: CompileContext): boolean {
+  const { into } = ctx
+  const fresh = ctx.loops.at(-1)?.fresh
+  if (into === undefined || !fresh) return false
+  // each name twice: reached by way of something that lasts, or not
+  const seen = new Set<string>()
+  const next: [name: string, lasts: boolean][] = []
+  const reach = (name: string, lasted: boolean) => {
+    const lasts = lasted || !fresh.has(name)
+    if (seen.has(`${name} ${lasts}`)) return
+    seen.add(`${name} ${lasts}`)
+    next.push([name, lasts])
+  }
+  eachName(test, (name) => reach(name, false))
+  for (let one; (one = next.pop()); )
+    for (const name of ctx.madeOf.get(one[0]) ?? []) reach(name, one[1])
+  return seen.has(`${into} true`)
 }
 
 /** Whether working `node` out changes a variable. */
@@ -1671,6 +1780,15 @@ function inferExprType(
   node: acorn.Expression,
   ctx: CompileContext
 ): WasmValueType {
+  const known = ctx.types.get(node)
+  if (known) return known
+  const type = findType(node, ctx)
+  // what a name is may change, until its own `let`
+  if (node.type !== 'Identifier') ctx.types.set(node, type)
+  return type
+}
+
+function findType(node: acorn.Expression, ctx: CompileContext): WasmValueType {
   switch (node.type) {
     case 'Literal': {
       const lit = node as acorn.Literal
@@ -1900,7 +2018,11 @@ function compileExpression(
       )
         return asked
       // The sides come first on the stack, so the test may not change what they read.
-      if (isCheap(consequent) && isCheap(alternate) && !changesOne(test))
+      if (
+        work(consequent) + work(alternate) <= LITTLE &&
+        !changesOne(test) &&
+        !waitsForItself(test, ctx)
+      )
         return [...yes, ...no, ...asked, Op.select]
       return [...asked, Op.if, Type[type], ...yes, Op.else, ...no, Op.end]
     }
@@ -2146,11 +2268,13 @@ function compileUnaryExpr(
   ctx: CompileContext
 ): number[] {
   if (isMinusZero(node)) return [Op.f64_const, ...encodeF64(-0)]
+  // (`!` compiles its argument as a condition, below, and twice would double with each one inside another)
   const { code: arg, type } =
     node.operator === '~'
       ? operand('^', node.argument, ctx)
       : {
-          code: compileExpression(node.argument, ctx),
+          code:
+            node.operator === '!' ? [] : compileExpression(node.argument, ctx),
           type: inferExprType(node.argument, ctx),
         }
   if (isVector(type)) {
@@ -2207,6 +2331,16 @@ function compileAssignment(
   node: acorn.AssignmentExpression,
   ctx: CompileContext,
   used = true
+): number[] {
+  return puttingIn(nameOf(node.left), ctx, () =>
+    assignmentCode(node, ctx, used)
+  )
+}
+
+function assignmentCode(
+  node: acorn.AssignmentExpression,
+  ctx: CompileContext,
+  used: boolean
 ): number[] {
   // Handle array element assignment: arr[i] = value
   if (node.left.type === 'MemberExpression') {
@@ -2427,7 +2561,13 @@ function compileElement(
   const array = [Op.local_get, ...encodeULEB128(getLocal(ctx, name)!.index)]
   const bytes = info.bytesPerElement
   const at = writtenIndex(index, ctx)
-  if (at !== undefined && at * bytes < 2 ** 31)
+  if (at !== undefined && at * bytes >= 2 ** 31) {
+    ctx.errors.push(
+      `\`${textOf(node, ctx)}\` is further than a kernel's memory reaches`
+    )
+    return
+  }
+  if (at !== undefined)
     return {
       name,
       info,
@@ -3307,6 +3447,12 @@ function compileToFunction(
       }
 
     // Get the function body
+    if (ast.body.length > 1)
+      return {
+        success: false,
+        warnings: [],
+        error: 'its body closes its function: it has a `}` too many',
+      }
     const funcDecl = ast.body[0] as acorn.FunctionDeclaration
     const body = funcDecl.body.body
 
@@ -3322,6 +3468,7 @@ function compileToFunction(
       said: new Map([...said].map(([at, type]) => [at + head.length, type])),
       source,
       constants: new Map(Object.entries(kernel.constants ?? {})),
+      madeOf: whatMakes(body),
     }
     let ctx: CompileContext
     let code: number[]
@@ -3657,7 +3804,12 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
       compiledFns[i] = stubFunction(preSignatures[i])
       exports[i] = { ...exports[i], wat: `(failed: ${error})`, failed: true }
       const at = results.findIndex((r) => r.id === exports[i].id)
-      results[at] = { id: exports[i].id, success: false, error }
+      results[at] = {
+        id: exports[i].id,
+        success: false,
+        error,
+        problems: [{ message: error }],
+      }
     }
     moduleBytes = buildMultiFunctionModule(compiledFns, names)
     // Invalid only as a WHOLE (no kernel is invalid on its own): fail them all, so the
@@ -3670,7 +3822,12 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
         compiledFns[i] = stubFunction(preSignatures[i])
         exports[i] = { ...exports[i], wat: `(failed: ${error})`, failed: true }
         const at = results.findIndex((r) => r.id === exports[i].id)
-        results[at] = { id: exports[i].id, success: false, error }
+        results[at] = {
+          id: exports[i].id,
+          success: false,
+          error,
+          problems: [{ message: error }],
+        }
       }
       moduleBytes = buildMultiFunctionModule(compiledFns, names)
     }

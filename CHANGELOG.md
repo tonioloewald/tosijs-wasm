@@ -11,11 +11,17 @@ that compiled before still do, and give the same answers.
 - **`xs[i]++`**, and `--`, on an element of an array.
 - **`f32x4_bitmask` and `f64x2_bitmask`** make a mask a number, with a bit for each lane, and **`Math.clz32`** finds a bit in
   one. The guide shows how to list which of four pass a test without a branch.
-- **`? :` between two simple values has no branch any more**, so `n += far[i] <= limit ? 1 : 0` is as fast as it looks. A
-  search for the nearest triangle that does this took 18% less in Chrome. An `if` is still a branch.
+- **`? :` between two short sides has no branch any more**, so `n += far[i] <= limit ? 1 : 0` is as fast as it looks. A
+  search for the nearest triangle that does this took 18% less in Chrome. An `if` is still a branch, and so is a `? :`
+  with more to do, or whose test needs what it gave on the last turn of the loop.
 - **A module loads faster**: it is decoded in half the time, 0.3 ms less for one of 13 kB.
 - **Modules are smaller**, one of 13 kB by 7%: a value that nobody reads isn't saved any more, and the place of `xs[2]` is
   worked out when it is compiled. Its first call in Chrome takes 5% less, 10.3 ms instead of 10.8; later calls are the same.
+- **Fixed:** an exported constant that isn't a number is refused by `writeModule`. Text in one ended up in the module, and
+  ran. 0.1.0 and 0.2.0 are affected, if you pass it constants that somebody else wrote. The command never does.
+- **Fixed:** some twenty `>>>` or `!` inside one another took seconds to compile, and twice as long for each one more.
+- **Refused by name now:** `xs[536870912]`, which came round to the start of the array, and a body with a `}` too many. When a
+  kernel turns out not to be valid WebAssembly, the message names it.
 - **Three new pages**: worked examples, from where each started to where it finished; how we make things faster; and how we
   test on agents.
 - **Large kernels start a little faster.** A variable that is done with gives its place to another. One set of kernels with

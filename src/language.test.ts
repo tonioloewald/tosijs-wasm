@@ -69,6 +69,10 @@ describe('choosing', () => {
       'return a < b ? a : b',
       'return a ? a + 1 : b * 2',
       'return a > 0 ? (b > 0 ? 1 : 2) : 3.5',
+      'let s = 0; s += a < b ? 2.5 : 0; return s',
+      // new on each turn, so nothing waits for the turn before
+      'let s = 0; for (let i = 0; i < 3; i++) { let x = a * i; x = x < 0 ? 0 : x > b ? b : x; s += x } return s',
+      'let s = 0; for (let i = 0; i < 3; i++) { const x = a * i; s = s + (x < 1 ? 1 : x > 5 ? 5 : x) } return s',
       'let n = 0; n += a <= b ? 1 : 0; n += a ? 1 : 0; return n',
       'let v: f32 = a < b ? 2.5 : 1; return v',
       'return a < b ? -1 : -a',
@@ -101,6 +105,48 @@ describe('choosing', () => {
     await same(P, 'let x = a; return (x = b) > 0 ? x : x + 1', ...pairs)
     await same(P, 'let n = 1; return (n++ > 0 && a > 0) ? n : n + 10', ...pairs)
     await same(P, 'let x = 1; return ((x += a) > b ? x : b) + x', ...pairs)
+  })
+
+  it('`? :` branches where each turn would wait for the last, or do a lot for nothing (board #6199)', async () => {
+    const branches = (params: string, body: string) => {
+      const text = `wasm function f(${params}): f64 { ${body} }`
+      const { wat } = compileKernels(kernelsIn(text)).exports[0]!
+      return /^\s*if\b/m.test(wat) && !/^\s*select/m.test(wat)
+    }
+    const P = 'xs: Float64Array, n: i32'
+    const turns = (body: string) =>
+      `let s = 9; for (let i = 0; i < n; i++) { const x = xs[i]; ${body} } return s`
+    const data = [F([4, 995, 3, -2, 0.5, 1e9, 7]), 7]
+    for (const body of [
+      's = s + x > 1000 ? s + x - 1000 : s + x',
+      's = x < s ? x : s',
+      // by way of other variables
+      'const t = s + x; s = t > 1000 ? t - 1000 : t',
+      'const t = s + x; const r = t > 1000 ? t - 1000 : t; s = r',
+      'const low = x < s ? x : s; s = low * 0.5',
+      // of an element, which may be the one of the last turn
+      'xs[i] = xs[0] + x > 1000 ? 0 : x; s = xs[i]',
+      // inside another expression
+      's = 1 + (s > 5 ? x : 2)',
+      's += s > 5 ? 1.5 : 2',
+      // too much to do for nothing
+      's += x > 1 ? x * x * x + x * 2 : x - 1',
+    ]) {
+      expect(branches(P, turns(body)), body).toBe(true)
+      await same(P, turns(body), data)
+    }
+    // a long chain asks its first question first
+    const chain = 'abcdefgh'
+      .split('')
+      .map((_, i) => `x < ${i} ? ${i}.5 : `)
+      .join('')
+    const { wat } = compileKernels(
+      kernelsIn(`wasm function f(x: f64): f64 { return ${chain}99.5 }`)
+    ).exports[0]!
+    expect(wat).toMatch(
+      /^\s*local\.get \$x\s+i32\.const 0\s+f64\.convert\.i32\.s\s+f64\.lt\s+if/m
+    )
+    await same('x: f64', `return ${chain}99.5`, ...singles)
   })
 
   it('cheap tests are combined without a branch, and mean the same', async () => {
@@ -299,6 +345,35 @@ export function f(xs: Float64Array, bytes: Uint8Array): f64 {
       bytes = new Uint8Array([9, 7, 9, 9])
     expect(f(xs, bytes)).toBe(12)
     expect([...xs, ...bytes]).toEqual([1, 2, 4, 5, 9, 7, 9, 7])
+  })
+
+  it('an index too large for any memory is refused, not wrapped round to another element', async () => {
+    for (const [type, at] of [
+      ['Float64Array', 536870912],
+      ['Float64Array', 268435456],
+      ['Int16Array', 1073741824],
+    ])
+      expect(
+        refusal(`wasm function f(xs: ${type}): f64 { return xs[${at}] }`)
+      ).toMatch(
+        new RegExp(
+          `\`xs\\[${at}\\]\` is further than a kernel's memory reaches`
+        )
+      )
+    // the last places that can be written: outside any memory there is here, so they throw
+    const { f } = await load(
+      'wasm function f(xs: Float64Array): f64 { return xs[268435455] }'
+    )
+    expect(() => f(F([1]))).toThrow()
+  })
+
+  it('a vector needs a value, and it says so', () => {
+    for (const type of ['f32x4', 'f64x2'])
+      expect(
+        refusal(`wasm function f(): f64 { let v: ${type}; return 1.0 }`)
+      ).toBe(
+        `\`v\` is an ${type}, so it needs a value: start with ${type}_splat(0)`
+      )
   })
 
   it('and gives the value stored', async () => {

@@ -89,6 +89,10 @@ In CI, `tosijs-wasm --check` fails if a module is out of date, as it can be afte
 JavaScript and how close it has to be, and `checkKernels` compares the two in a test
 ([how](https://wasm.tosijs.net/kernels/#checked-against-javascript)).
 
+[Worked examples](https://wasm.tosijs.net/worked-examples/) follows four functions from where they started to where they
+finished, and [Making it faster](https://wasm.tosijs.net/making-it-faster/) is how we go about it.
+[Testing it on agents](https://wasm.tosijs.net/testing-with-agents/) is how we find out whether it is easy to write.
+
 [The kernels page](https://wasm.tosijs.net/kernels/) says what a kernel may contain, what its numbers mean, and what the
 limits are. Keeping data in the kernels' memory can matter more than the kernel: its Memory section says how.
 

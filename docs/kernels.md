@@ -164,7 +164,7 @@ and pass `xs.length` in the call.
 **An index is not checked.** Reading past the end of an array is `undefined` in JavaScript. A kernel reads
 whatever is there in the module's memory, often another array, and writing there changes that array. A negative
 index does the same backwards. The kernel throws only when the place is outside the module's memory
-altogether. Checking every index would cost the speed, so the loop has to be right: `Checked`, above, helps to
+altogether. (One of 2 ** 29 or more, in a `Float64Array`, comes round to the start of the array.) Checking every index would cost the speed, so the loop has to be right: `Checked`, above, helps to
 find out.
 
 ## Parameters
@@ -219,7 +219,7 @@ What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, what `%` and t
 `abs` of those. `/` never does. If a number made an `i32` turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
 and the kernel throws. So does putting one in an element of an array of whole numbers.
 
-**To be sure of a type, say it:** `let n: i32 = 0`, or `f32` or `f64`.
+**To be sure of a type, say it:** `let n: i32 = 0`, or `f32`, `f64`, `f32x4` or `f64x2`.
 
 **An `i32` refuses a fraction.** That is a variable or a parameter that says it is one, an index, an offset,
 and a kernel that returns one. Drop the fraction with `Math.trunc(x)`: `xs[Math.trunc(n / 2)]`. An argument
@@ -227,7 +227,8 @@ from JavaScript that isn't a whole number of 32 bits throws; `n | 0` there makes
 
 Any number can be a condition, as in JavaScript: 0 and `NaN` are false. A comparison gives 1 or 0.
 
-**`? :` doesn't branch when both sides are simple**: variables, numbers, and `+`, `-`, `*` and comparisons of them. An `if`
+**`? :` doesn't branch when both sides are short**: variables, numbers, and no more than four `+`, `-`, `*`, comparisons
+and further `? :` between them. An `if`
 always does. A processor guesses which way a branch goes, and a wrong guess costs more than a few sums. So where the
 answer is hard to foresee, count without an `if`. This keeps the elements within a limit:
 
@@ -236,7 +237,11 @@ kept[n] = i
 n += far[i] <= limit ? 1 : 0
 ```
 
-Where it nearly always goes one way, an `if` is as good, and skips the work.
+Where it nearly always goes one way, an `if` is as fast, or faster when there is more to skip.
+
+**In a loop, `? :` does branch when its test needs what it gave on the last turn**, as in
+`s = s + x > 1000 ? 0 : s + x`. Without a branch each turn would have to wait for the one before it. That goes for elements of
+an array too.
 
 ## Four at a time, or two
 
@@ -275,7 +280,8 @@ n += (bits >> 3) & 1
 ```
 
 It writes one element past the last it keeps, so give `kept` room for that. Of a million numbers in Chrome this took
-0.3 ms however many were kept, and the best JavaScript 0.5. If nearly always none of the four is true, put
+0.3 ms however many were kept, and the best JavaScript 0.5. That is with both arrays in the
+kernels' memory; with ordinary ones the copies take what it saves. If nearly always none of the four is true, put
 `if (bits)` round it.
 
 When there is a lot to do for each, take the lowest bit until none is left. `31 - Math.clz32(bits & -bits)` is its

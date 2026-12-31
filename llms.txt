@@ -5,6 +5,10 @@
 - [README](README.md): what it is for, what works today
 - [docs/getting-started.md](docs/getting-started.md): two kernels, each beside its JavaScript, and how to put one in a project
 - [docs/kernels.md](docs/kernels.md): how to write a file of kernels, the command, what a kernel may contain, what its numbers mean, the module that is written, its memory, the limits
+- [docs/examples.md](docs/examples.md): the examples that run on the site
+- [docs/making-it-faster.md](docs/making-it-faster.md): how to go about making a function faster: the method, then the JavaScript, then a kernel, and how to measure it
+- [docs/worked-examples.md](docs/worked-examples.md): four functions from where they started to where they finished, two of them without a kernel in the end
+- [docs/testing-with-agents.md](docs/testing-with-agents.md): how the language, its messages and its guide are tested on agents that have never seen them
 - [CHANGELOG](CHANGELOG.md): what changed in each version, with what is BREAKING, and what differs from tjs-lang's kernels
 
 ## Entries

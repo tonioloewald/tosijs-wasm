@@ -10,7 +10,7 @@ Four functions that were too slow: where each started, what changed, and where i
 | [Heat binding](#heat-binding-the-right-answer-to-the-wrong-question) | 447 ms | **14 ms** | 20 ms, of the old method | JavaScript |
 | [Garment binding](#garment-binding-430-ms-to-10) | 430 ms | **10 ms** | 8 ms, or 5 with AssemblyScript | JavaScript |
 | [Nearest point on a body](#nearest-point-on-a-body-both) | 109 ms | 19 ms | **3.1 ms** | JavaScript; the kernel is offered |
-| [Which are under the limit?](#which-are-under-the-limit) (a million numbers, half of them) | 4.3 ms | 0.5 ms | **0.3 ms** | |
+| [Which are under the limit?](#which-are-under-the-limit) (a million numbers, half of them) | 3.9 ms | 0.5 ms | **0.3 ms** | |
 
 **In all four, most of the gain came from rethinking the JavaScript.** A kernel then speeds up what is left. Sometimes that
 is too little to be worth it, and the kernel has done its job by making somebody look.
@@ -271,7 +271,9 @@ wrong, it throws away what it did and starts again from there. At 3% or 95% it i
 order, it is wrong half the time.
 
 **So don't make it guess.** Write every number in the list, and move on only if it belonged there. That is more
-work, and in our measurements it was eight times faster, in plain JavaScript. The kernel does the same for four at a time.
+work, and in our measurements it was eight times faster, in plain JavaScript. The kernel does the same for four at a time. Its
+arrays are in the kernels' memory here. With ordinary arrays it takes about 0.55 ms, copies and all, and then it is no faster than
+the JavaScript.
 
 **But in JavaScript it is the browser that decides.** You can write the loop without a branch, and Chrome may still put one in. We found out
 by accident. When we called the same function through a new arrow function each time, `time(() => withoutIf(...))`, Chrome was as
@@ -291,7 +293,8 @@ how.
 ## Where the numbers are from
 
 All times are from headless Chrome on Apple silicon, and most were taken on a machine that was busy with other work, so
-trust the ratios more than the milliseconds. Copies to and from a kernel's memory are counted. No phone, headset, Firefox or Safari was
+trust the ratios more than the milliseconds. Copies to and from a kernel's memory are counted, except in the last example, which needs none. No phone, headset, Firefox or Safari was
 measured. Those of heat binding and of the nearest point are
 [tosijs-3d's own](https://github.com/tonioloewald/tosijs-3d/blob/main/reviews/wasm-kernel-2026-12-27.md), and the garment round is written up
-[in our repository](https://github.com/tonioloewald/tosijs-wasm/blob/main/reviews/garment-2026-12.md).
+[in our repository](https://github.com/tonioloewald/tosijs-wasm/blob/main/reviews/garment-2026-12.md), with the second table of the heat
+binding.

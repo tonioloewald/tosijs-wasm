@@ -1,6 +1,12 @@
 /** What the README and docs/kernels.md say, run. */
 import { expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { run } from './command'
@@ -15,6 +21,15 @@ const filesIn = (path: string) =>
   [...page(path).matchAll(/```typescript\n(import type[\s\S]*?)```/g)].map(
     (m) => m[1]
   )
+
+it('llms.txt names every page', () => {
+  const docs = readdirSync(join(import.meta.dir, '../docs'))
+  const missing = docs.filter(
+    (file) => file.endsWith('.md') && !page('llms.txt').includes(`docs/${file}`)
+  )
+  // the examples run only on the site
+  expect(missing).toEqual([])
+})
 
 it('the file of kernels in docs/kernels.md does what it says', async () => {
   const m = await loadFile(filesIn('docs/kernels.md')[0])

@@ -38,16 +38,17 @@ what to write instead, or the guide explains it.
 | What an agent wrote | What was wrong | What we did |
 | --- | --- | --- |
 | `Math.min(4, n - 1) % 3` | refused, though the guide said it counted as whole | the language takes it |
-| `h ^= h >>> 16` | refused, as the guide said. They all wrote it anyway | the language takes it |
+| `h ^= h >>> 16` | refused, as the guide said. Two of ten wrote it anyway | the language takes it |
 | `data.length` | the message named neither the array nor a way out | the message says to take it as a parameter |
-| `1 / 0`, to get `Infinity` | refused, and the guide didn't say so | the language takes it |
+| `1 / 0`, or a very large number, in place of `Infinity` | `Infinity` was refused, and the guide didn't say so | the language takes `Infinity` |
 | a kernel called `start` | our module used that name itself | our own names start with a `$` |
 
 **When several agents write the same thing that doesn't exist, it probably should.** Two agents wrote `^=` wherever the
 JavaScript they were given had it.
 
-**Then try new agents.** The three groups that had done worst went from 12 right of 15 to 29 of 30. That could be
-chance. So we also gave those thirty answers to the version before the fixes, and it refused 22 of them.
+**Then try new agents.** Three groups got the same exercises again, with the fixes and a guide that shows them: 29 of 30 answers
+were right, where it had been 12 of 15. That could be chance. So we also gave those thirty answers to the version before the fixes,
+and it refused 22 of them: they used what it didn't have, and the new guide teaches.
 
 ## A harder round
 
