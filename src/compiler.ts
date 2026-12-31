@@ -336,6 +336,9 @@ const SimdOp = {
   f64x2_ge: 0x4c,
 
   v128_any_true: 0x53,
+  // A mask → one bit for each lane, the first lane in the lowest
+  f32x4_bitmask: 0xa4,
+  f64x2_bitmask: 0xc4,
 
   // Lane-wise blend: bitselect(a, b, mask) — bits of a where mask=1, else b.
   v128_bitselect: 0x52,
@@ -1523,7 +1526,7 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
       const method = mathMethod(node)
       if (method === undefined) return false
       return (
-        ['floor', 'ceil', 'trunc'].includes(method) ||
+        ['floor', 'ceil', 'trunc', 'clz32'].includes(method) ||
         (['abs', 'min', 'max'].includes(method) && node.arguments.every(whole))
       )
     }
@@ -1743,8 +1746,11 @@ function inferExprType(
           callee.object.type === 'Identifier' &&
           (callee.object as acorn.Identifier).name === 'Math'
         ) {
-          // Math functions return f64
-          return 'f64'
+          return mathMethod(node) === 'clz32' &&
+            call.arguments.length === 1 &&
+            !isDouble(call.arguments[0] as acorn.Expression, ctx)
+            ? 'i32'
+            : 'f64'
         }
       }
       // SIMD intrinsics
@@ -2655,6 +2661,7 @@ for (const [lanes, one, mask] of [
   // (mask, a, b): a where the mask is true. v128.bitselect wants the mask last.
   add('select', [mask, lanes, lanes], lanes, SimdOp.v128_bitselect)
   add('any_true', [mask], 'i32', SimdOp.v128_any_true)
+  add('bitmask', [mask], 'i32')
 }
 
 /** Their names. src/kernel.ts declares each for the editor and `tsc`. */
@@ -2796,6 +2803,28 @@ function compileMathCall(
         i === 0 ? number(arg) : [...number(arg), any[method]]
       )
     ctx.errors.push(`Math.${method} takes at least one argument`)
+    return []
+  }
+
+  // As `~`: the 32 bits of a whole number, and of an f64 it gives an f64, so what comes after doesn't wrap.
+  if (method === 'clz32') {
+    if (args.length !== 1) {
+      ctx.errors.push(`Math.clz32 takes 1 argument, got ${args.length}`)
+      return []
+    }
+    const { type, code } = operand('|', args[0], ctx)
+    if (type === 'i32')
+      return [
+        ...code,
+        Op.i32_clz,
+        ...(isDouble(args[0], ctx) ? [Op.f64_convert_i32_s] : []),
+      ]
+    ctx.errors.push(
+      needsWhole('Math.clz32', args, ctx) ??
+        `\`Math.clz32\` needs an integer (i32) in WASM, and this is ${say(
+          type
+        )}: ${SAY_I32}`
+    )
     return []
   }
 

@@ -6,6 +6,8 @@
 
 - **A function without `export` can take and return vectors**: `function sum(v: f32x4): f32`. A variable can say it is one.
 - **`xs[i]++`**, and `--`, on an element of an array.
+- **`f32x4_bitmask` and `f64x2_bitmask`** make a mask a number, with a bit for each lane, and **`Math.clz32`** finds a bit in
+  one. The guide shows how to list which of four pass a test without a branch.
 - **`? :` between two simple values has no branch any more**, so `n += far[i] <= limit ? 1 : 0` is as fast as it looks. A
   search for the nearest triangle that does this took 18% less in Chrome. An `if` is still a branch.
 - **A module loads faster**: it is decoded in half the time, 0.3 ms less for one of 13 kB.

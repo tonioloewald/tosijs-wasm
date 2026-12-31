@@ -367,6 +367,11 @@ describe('refused by name', () => {
     ['let q = xs.size', /`xs\.size`.*`xs\[i\]`/],
     ['let q = Math.sqrt(a, a)', /Math\.sqrt takes 1/],
     ['let q = Math.min()', /Math\.min takes/],
+    ['let q = Math.clz32(a)', /Math\.clz32.*needs an integer.*Math\.trunc/],
+    ['let q = Math.clz32(v)', /Math\.clz32.*f32x4/],
+    ['let q = Math.clz32()', /Math\.clz32 takes 1/],
+    ['k = f32x4_bitmask(v)', /f32x4_bitmask takes an f32x4 mask/],
+    ['k = f32x4_bitmask(f64x2_lt(w, w))', /f32x4_bitmask takes an f32x4 mask/],
     ['out: for (;;) { break out }', /label/i],
     ['v = f32x4_dot(v, v)', /f32x4_dot/],
   ] as const)
@@ -418,6 +423,52 @@ describe('two at a time', () => {
       expect([...to], `${a}, ${b}`).toEqual([...want, 1 / 3, b])
       expect(any[0]).toBe(+(a < b || 1 / 3 < 0.3))
     }
+  })
+
+  it('a mask as a number has a bit for each lane, the first the lowest', async () => {
+    const m =
+      await load(`wasm function four(a: Float32Array, x: f32): i32 { return f32x4_bitmask(f32x4_lt(f32x4_load(a, 0), f32x4_splat(x))) }
+wasm function two(a: Float64Array, x: f64): i32 { return f64x2_bitmask(f64x2_lt(f64x2_load(a, 0), f64x2_splat(x))) }
+wasm function hits(a: Float32Array, n: i32, x: f32, to: Int32Array): i32 {
+  let count = 0
+  for (let i = 0; i < n; i += 4) {
+    let bits = f32x4_bitmask(f32x4_lt(f32x4_load(a, i * 4), f32x4_splat(x)))
+    while (bits) {
+      to[count++] = i + 31 - Math.clz32(bits & -bits)
+      bits &= bits - 1
+    }
+  }
+  return count
+}`)
+    const want = (a: ArrayLike<number>, x: number) =>
+      Array.from(a).reduce((sum, v, i) => sum + (v < x ? 2 ** i : 0), 0)
+    for (let bits = 0; bits < 16; bits++) {
+      const a = Float32Array.from([1, 2, 4, 8], (b) => (bits & b ? -1 : NaN))
+      expect(m.four(a, 0)).toBe(bits)
+      expect(want(a, 0)).toBe(bits)
+      const b = F([bits & 1 ? -1 : 0, bits & 2 ? -Infinity : 3])
+      expect(m.two(b, 0)).toBe(want(b, 0))
+    }
+    const a = Float32Array.from({ length: 64 }, (_, i) => (i * 37) % 64)
+    const to = new Int32Array(64)
+    const js = [...a.keys()].filter((i) => a[i]! < 23)
+    expect(m.hits(a, 64, 23, to)).toBe(js.length)
+    expect([...to].slice(0, js.length)).toEqual(js)
+  })
+
+  it('Math.clz32 is JavaScript\u2019s, and what it gives doesn\u2019t wrap when it is given an f64', async () => {
+    const m =
+      await load(`wasm function whole(n: i32): f64 { return Math.clz32(n) }
+wasm function double(x: f64): f64 { return Math.clz32(Math.floor(x)) * 1000000000 }
+wasm function unsigned(n: i32): f64 { return Math.clz32(n >>> 0) }
+wasm function kept(n: i32): i32 { let k = Math.clz32(n); return k << 1 }`)
+    for (const n of [0, 1, 2, 3, 255, 65536, 2 ** 31 - 1, -1, -(2 ** 31)]) {
+      expect(m.whole(n)).toBe(Math.clz32(n))
+      expect(m.double(n + 0.5)).toBe(Math.clz32(Math.floor(n + 0.5)) * 1e9)
+      expect(m.unsigned(n)).toBe(Math.clz32(n >>> 0))
+      expect(m.kept(n)).toBe(Math.clz32(n) << 1)
+    }
+    expect(() => m.double(2 ** 31)).toThrow()
   })
 
   it('the new f32x4 operations too, and a choice between vectors', async () => {

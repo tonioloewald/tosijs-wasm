@@ -71,6 +71,7 @@ function bits(s: Scope, deep: number): string {
   const op = one(['|', '&', '^', '<<', '>>', '>>>'])
   return one([
     () => `(${d()} % ${2 + below(98)})`,
+    () => `Math.clz32(${d()})`,
     () => `((${w()} + 0.0) % ${2 + below(98)}.0)`,
     () => `(${d()} ${op} ${one([w, d])()})`,
     () => `(${w()} ${op} ${d()})`,
@@ -82,6 +83,7 @@ function bits(s: Scope, deep: number): string {
 function whole(s: Scope, deep: number): string {
   if (deep <= 0)
     return one([
+      () => `Math.clz32(${whole(s, deep - 1)})`,
       () => one([...s.wholes, ...s.counters]),
       () => String(below(12)),
       () => `ks[${index(s, 0)}]`,

@@ -72,6 +72,7 @@ it('everything the page offers compiles', async () => {
         : `let x = Math.${m}(a)`
     ),
     ...['%', '|', '&', '^', '<<', '>>', '>>>'].map((o) => `k = i ${o} j`),
+    'k = Math.clz32(i)',
     'while (k < 3) { k++ }\n do { k-- } while (k > 0)',
     'for (let n = 0; n < 9; n++) { if (n == 1) { continue }\n break }',
     'if (a > 0 && b > 0 || !(a < b)) { k = 1 }',
@@ -84,6 +85,7 @@ it('everything the page offers compiles', async () => {
         ...compare.map((o) => `let m = ${lanes}_${o}(${x}, ${x})`),
         `${x} = ${lanes}_select(${lanes}_lt(${x}, ${x}), ${x}, ${x})`,
         `if (${lanes}_any_true(${lanes}_lt(${x}, ${x}))) { k = 1 }`,
+        `k = ${lanes}_bitmask(${lanes}_lt(${x}, ${x}))`,
       ]
     }),
     'w = f64x2_load(ds, 0)\n f64x2_store(ds, 0, f64x2_replace_lane(w, 1, f64x2_extract_lane(w, 0)))',

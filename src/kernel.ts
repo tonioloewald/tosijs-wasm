@@ -91,6 +91,8 @@ declare global {
   function f32x4_select(mask: mask32x4, a: f32x4, b: f32x4): f32x4
   /** 1 if any of the four is true. */
   function f32x4_any_true(mask: mask32x4): number
+  /** A bit for each of the four, 1 where the mask is true. The first is the lowest bit. */
+  function f32x4_bitmask(mask: mask32x4): number
   /** Two copies of `x`. */
   function f64x2_splat(x: number): f64x2
   /** Two elements of `xs`. The offset is in bytes: element `i` is at `i * 8`. */
@@ -141,4 +143,6 @@ declare global {
   function f64x2_select(mask: mask64x2, a: f64x2, b: f64x2): f64x2
   /** 1 if any of the two is true. */
   function f64x2_any_true(mask: mask64x2): number
+  /** A bit for each of the two, 1 where the mask is true. The first is the lowest bit. */
+  function f64x2_bitmask(mask: mask64x2): number
 }

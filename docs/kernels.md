@@ -147,6 +147,7 @@ A kernel is a function over numbers and typed arrays. Its body is JavaScript, bu
 - arithmetic and comparisons, `Infinity` and `NaN`
 - reading and writing an array parameter: `xs[i]`
 - `Math.sqrt`, `abs`, `floor`, `ceil`, `trunc`, `min`, `max`
+- `Math.clz32`, of a whole number
 - calls to the other kernels of the same module, in any order
 - the `f32x4_*` and `f64x2_*` operations
 
@@ -200,7 +201,7 @@ numbers too: `let s = 0` with the elements of an `Int32Array` added is an `i32`.
 start with `0.0`.
 
 `%`, `|`, `&`, `^`, `<<`, `>>` and `>>>` work on whole numbers: an `i32`, or anything below that counts as whole. One
-that is past 32 bits throws. Of `i32`s they give an `i32`. With an `f64` among them they give an `f64`, so
+that is past 32 bits throws, and so it is with `Math.clz32`. Of `i32`s they give an `i32`. With an `f64` among them they give an `f64`, so
 `Math.floor(x) % 1000 * 1e8` doesn't wrap. `n >>> 0` is never negative, as in
 JavaScript, so it is an `f64`, unless it moves by a number written out that is 1 to 31. So end a hash with
 `return h >>> 0`. Putting `n >>> 0` in `h` makes `h` an `f64`, and the next `h ^= k` is refused: put `(n >>> 0) | 0` in it.
@@ -251,12 +252,34 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
 | `f32x4_select(mask, a, b)` | from `a` where the mask is true, from `b` where it isn't |
 | `f32x4_any_true(mask)` | 1 if any of the four is true, for an `if` |
+| `f32x4_bitmask(mask)` | a number with a bit for each of the four, 1 where it is true. The first is the lowest bit |
 
 `f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
 what JavaScript gives, to the last bit.
 
 A function without `export` can take and return an `f32x4`, an `f64x2` or a mask (`mask32x4`, `mask64x2`), such as
 one that adds up the four. An exported one can't, because JavaScript has no value for them.
+
+**To list those of the four that are true**, put each in the list and move on only if its bit is 1:
+
+```typescript
+const bits = f32x4_bitmask(f32x4_le(f32x4_load(far, i * 4), limits))
+kept[n] = i
+n += bits & 1
+kept[n] = i + 1
+n += (bits >> 1) & 1
+kept[n] = i + 2
+n += (bits >> 2) & 1
+kept[n] = i + 3
+n += (bits >> 3) & 1
+```
+
+It writes one element past the last it keeps, so give `kept` room for that. Of a million numbers in Chrome this took
+0.3 ms however many were kept, and the best JavaScript 0.5. If nearly always none of the four is true, put
+`if (bits)` round it.
+
+When there is a lot to do for each, take the lowest bit until none is left. `31 - Math.clz32(bits & -bits)` is its
+place, and `bits & (bits - 1)` is the rest.
 
 **For any length, do the fours, and then the last few one at a time:**
 
