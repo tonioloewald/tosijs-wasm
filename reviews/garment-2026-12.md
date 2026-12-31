@@ -65,6 +65,31 @@ optimise everything beforehand, it brings the difference from 2.3 ms to 1.1.
 **Two operations that only AssemblyScript had** (a mask as a number, and finding a bit in it) looked like a reason too. We added them, used them in
 our best kernel, and it was no faster.
 
+**Later: what we leave to Chrome.** Most of what Binaryen took out of our modules was values that nobody reads, such as the old value of an `i++`
+that is a statement. Our compiler doesn't write those any more. On a quiet Mac, medians of 42 new Chromes, 15,292 points:
+
+| | first call | with loading | sixth |
+| --- | --- | --- | --- |
+| tosijs-wasm 2 | 10.8 | 11.9 | 6.4 |
+| without values that nobody reads | 10.3 | 11.4 | 6.4 |
+| and with small functions put inline, by Binaryen | 9.9 | 10.9 | 6.4 |
+| and with all that Binaryen does | 9.7 | 10.8 | 6.2 |
+| AssemblyScript 1 | 9.4 | 9.7 | 6.5 |
+
+## What the ideas in the JavaScript were worth
+
+The first JavaScript run, with one thing taken out at a time. The first call in ms, medians of 15 or 16 new Chromes. The top and the
+trousers are on a real body, the last is made up.
+
+| | top, 6,240 | trousers, 1,657 | 15,292 points |
+| --- | --- | --- | --- |
+| finished | 10.2 | 5.1 | 21.6 |
+| without starting from the last answer | 9.9 | 5.1 | 23.2 |
+| without the test of the disc | 10.2 | 5.1 | 23.6 |
+| the whole tree built at the start | 12.3 | 8.6 | 21.6 |
+| the old grid, without strings, sets and small arrays | 107 | 11.8 | 275 |
+| the original | 430 | 35 (another session) | 1,680 (another session) |
+
 ## What each did
 
 All nine replaced the grid with a tree of boxes. All six with a tool look in singles, four at a time, and settle what is left in doubles with

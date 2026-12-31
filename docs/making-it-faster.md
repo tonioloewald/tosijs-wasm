@@ -24,7 +24,8 @@ Profile it, in the browser that will run it. Then ask of the slowest part, in th
 
 - **Is it done more than once?** In heat binding, the same matrix was solved from scratch for every bone.
 - **Is its result used?** Half the lines of sight were never looked at again.
-- **Can the last answer help with the next?** Points that follow each other are usually neighbours.
+- **Can the last answer help with the next?** Points that follow each other are usually neighbours. Measure this one: it
+  sounds better than [it was for us](https://wasm.tosijs.net/worked-examples/#garment-binding-430-ms-to-10).
 - **Can a cheap question rule it out first?**
 
 One good answer here can be worth more than all that follows. In heat binding a kernel made the old method 22 times faster, and

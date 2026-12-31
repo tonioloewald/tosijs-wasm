@@ -8,7 +8,7 @@ Four functions that were too slow: where each started, what changed, and where i
 | | started at | best JavaScript | kernel | in use or offered |
 | --- | --- | --- | --- | --- |
 | [Heat binding](#heat-binding-the-right-answer-to-the-wrong-question) | 447 ms | **14 ms** | 20 ms, of the old method | JavaScript |
-| [Garment binding](#garment-binding-430-ms-to-10) | 432 ms | **10 ms** | faster still, by a few ms | JavaScript |
+| [Garment binding](#garment-binding-430-ms-to-10) | 430 ms | **10 ms** | 8 ms, or 5 with AssemblyScript | JavaScript |
 | [Nearest point on a body](#nearest-point-on-a-body-both) | 109 ms | 19 ms | **3.1 ms** | JavaScript; the kernel is offered |
 | [Which are under the limit?](#which-are-under-the-limit) (a million numbers, half of them) | 4.3 ms | 0.5 ms | **0.3 ms** | |
 
@@ -66,43 +66,49 @@ for (const t of grid.get(key(cx + dx, cy + dy, cz + dz)) ?? []) {
 ```
 
 That is short and obviously correct, and it had been fast enough. For a top of 6,240 points on a body of 26,756 triangles
-it took **432 ms**.
+it took **430 ms**.
 
-**What changed.** An agent was given the function and the goal, without any tool:
+**What changed.** An agent was given the function and the goal, without any tool. We then measured what each of its ideas was
+worth: the first call in Chrome, in ms.
 
-- **A tree of boxes instead of the grid.** Each step down the tree rules out about half of what is left. A 4 cm cell could hold a
-  great many triangles, and every one was tested.
-- **Each search starts from the last one's answer.** Points that follow each other in a mesh are nearly always neighbours, so most
-  of the tree is ruled out at once.
-- **A cheap test before the expensive one.** Is the disc round the triangle near enough? That leaves about ten triangles
-  per point for the exact test.
-- **Only what is needed is built.** A branch of the tree is split when a search first gets there. The garment isn't
-  near the face or the feet, where most triangles are.
-- **Nothing is allocated per point.** No strings, sets or small arrays, only a few typed arrays that are reused.
+| | a top, 6,240 points | trousers, 1,657 | made up, 15,292 |
+| --- | --- | --- | --- |
+| as it was | 430 | 35 | 1,680 |
+| the same grid, with nothing allocated for a point | 107 | 12 | 275 |
+| a tree of boxes instead of the grid | 12.3 | 8.6 | 21.6 |
+| and only the branches that are needed | **10.2** | **5.1** | **21.6** |
 
-| in Chrome | before | after |
-| --- | --- | --- |
-| a top, 6,240 points: first call | 432 ms | **10.3 ms** |
-| the same, sixth call | 425 ms | **5.4 ms** |
-| trousers, 1,657 points: first call | 35 ms | **5.3 ms** |
+(The 35 and the 1,680 were timed a day earlier than the rest.)
+
+- **Nothing is allocated per point.** No strings, sets or small arrays, only a few typed arrays that are reused. The method is the
+  same, and three quarters of the time or more is gone for the two larger garments.
+- **A tree of boxes.** Each step down the tree rules out about half of what is left. A 4 cm cell could hold a great many triangles, and every
+  one was tested.
+- **Only what is needed is built.** A branch of the tree is split when a search first gets there. The trousers aren't near the face,
+  where many of the triangles are. The made-up garment is all round its body, so there it saves nothing.
+
+**Two more ideas sounded as good and did next to nothing.** One was to start each search from the last one's answer. The other was a
+cheap test, whether the disc round a triangle is near enough, before the exact one. We took each out again: on the real garments nothing got slower, and
+on the made-up one the search took 7 to 9% longer. We had put both on this page as reasons before we measured them.
 
 **The answers are the same to the last bit.** That took some care. When two triangles are exactly the same distance away, the new version has
 to choose the one the old grid would have met first, because that decides which skin the cloth follows.
 
-**Would a kernel be faster?** Yes. Other agents had tosijs-wasm or AssemblyScript available. On a garment of 15,292 points:
+**Would a kernel be faster?** Yes. Other agents had tosijs-wasm or AssemblyScript available. These are the fastest that we timed of
+each, with loading in the first call:
 
-| 15,292 points, Chrome | first call, with loading | sixth call |
-| --- | --- | --- |
-| before | 1,682 ms | 1,668 ms |
-| JavaScript | 25 ms | 18 ms |
-| tosijs-wasm, the best of three | 12 ms | 6.5 ms |
-| AssemblyScript, the best of three | 9.5 ms | 6.6 ms |
+| in Chrome | the top: first call | sixth | 15,292 points: first call | sixth |
+| --- | --- | --- | --- | --- |
+| before | 430 ms | 418 ms | 1,680 ms | 1,670 ms |
+| JavaScript | 10.3 ms | 5.4 ms | 21.8 ms | 16.3 ms |
+| tosijs-wasm | 8.0 ms | 3.3 ms | 11.4 ms | 6.4 ms |
+| AssemblyScript | 5.4 ms | 3.1 ms | 9.7 ms | 6.5 ms |
 
-The JavaScript saved 1,657 ms, and a kernel saves another 13 to 16, on something that happens once when a garment is imported. We
+For the top, the JavaScript saved 420 ms, and a kernel saves another 2 to 5, on something that happens once when a garment is imported. We
 offered tosijs-3d the JavaScript.
 
-**What to take from it:** all nine agents started by replacing the grid with a tree, whichever tool they had. That first step
-is what mattered most.
+**What to take from it:** take things out again, one at a time, and measure. It is how you find out which of your ideas you
+can do without.
 
 ## Nearest point on a body: both
 
