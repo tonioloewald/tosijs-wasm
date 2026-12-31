@@ -3,3 +3,4 @@ dist
 site
 .site
 site.last-good
+demo/static/*.json

@@ -4,6 +4,7 @@ import 'tosijs-ui/doc-browser'
 import 'tosijs-ui/live-example'
 import * as wasm from '../src/index'
 import { load } from './load'
+import { liveLogo } from './logo'
 
 const style = document.createElement('style')
 style.textContent = `.site-brand .logo-mark svg {
@@ -24,6 +25,8 @@ style.textContent = `.site-brand .logo-mark svg {
   opacity: 1;
 }`
 document.head.append(style)
+
+liveLogo()
 
 for (const el of Array.from(document.querySelectorAll('tosi-doc-system')))
   (el as any).context = {

@@ -22,6 +22,15 @@ const filesIn = (path: string) =>
     (m) => m[1]
   )
 
+it('the logo has its animation, and an image where that can not play', () => {
+  const [, file, start, image] = page('README.md').match(
+    /data-lottie="\/(.*?)" data-lottie-start="(\d+)".* src="https:\/\/wasm\.tosijs\.net\/(.*?)"/
+  )!
+  const animation = JSON.parse(page(`demo/static/${file}`))
+  expect(Number(start)).toBeLessThan(animation.op)
+  expect(page(`demo/static/${image}`)).toContain('<svg')
+})
+
 it('llms.txt names every page', () => {
   const docs = readdirSync(join(import.meta.dir, '../docs'))
   const missing = docs.filter(

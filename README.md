@@ -3,7 +3,7 @@
 # tosijs-wasm
 
 <div align="center" style="margin: 20px">
-  <img width="200" height="200" alt="tosijs-wasm logo" src="https://wasm.tosijs.net/favicon.svg">
+  <img data-lottie="/tosi-wasm-warp.json" data-lottie-start="262" width="200" height="200" alt="tosijs-wasm logo" src="https://wasm.tosijs.net/favicon.svg">
 </div>
 
 Write a small function over typed arrays beside the TypeScript that uses it, and get WebAssembly,
