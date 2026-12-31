@@ -75,8 +75,8 @@ forbids WebAssembly.
 
 ## 5. Measure it so you can trust the result
 
-- **Against the best JavaScript, not against what was there.** A kernel that is 35 times faster than the old function and 6
-  times faster than a good one is worth 6.
+- **Against the best JavaScript, not against what was there.** A kernel that is 70 times faster than the old function and twice
+  as fast as a good one is worth 2. Look for a better one again when you think you have it: for that kernel we said 6 for a while.
 - **In a real browser**, with copies in and out counted, and loading too.
 - **The first call and a later one, separately.** The first can take twice as long, and only you know which one your users wait
   for.

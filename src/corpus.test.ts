@@ -12,6 +12,7 @@ import {
   dot3,
   minus,
   nearestPlain,
+  nearestTreePlain,
   toTriangle,
   type Point,
 } from './corpus/nearest-plain'
@@ -93,6 +94,36 @@ function body(steps: number): Point[][] {
   return triangles
 }
 
+/** Up to four triangles side by side, as group `g`: 28 numbers each, four of a kind together. */
+function packFour(
+  G: Float32Array,
+  g: number,
+  ids: number[],
+  triangles: Point[][]
+) {
+  for (let lane = 0; lane < 4; lane++) {
+    const id = ids[lane] ?? ids[0]
+    const [A, B, C] = triangles[id]
+    const [b, c, s] = [minus(B, A), minus(C, A), minus(C, B)]
+    const n = cross(b, c)
+    const long = Math.sqrt(dot3(n, n))
+    const row = [
+      ...A,
+      ...b,
+      ...c,
+      1 / dot3(b, b),
+      1 / dot3(c, c),
+      1 / dot3(s, s),
+      ...n.map((x) => x / long),
+      ...cross(n, b),
+      ...cross(n, s),
+      ...cross(c, n),
+      id,
+    ]
+    row.forEach((x, slot) => (G[g * 112 + slot * 4 + lane] = x))
+  }
+}
+
 /**
  * Packs a body as `nearest` reads it: for each cell of a grid its triangles in fours, 28 numbers each,
  * four of a kind side by side. Its comments give the order; this is it, written out.
@@ -127,35 +158,92 @@ function pack(triangles: Point[][], cells: number, room: any) {
     return groups
   })
   const G = room.buffer(Float32Array, fours.length * 112)
-  fours.forEach((ids, g) => {
-    for (let lane = 0; lane < 4; lane++) {
-      const id = ids[lane] ?? ids[0]
-      const [A, B, C] = triangles[id]
-      const [b, c, s] = [minus(B, A), minus(C, A), minus(C, B)]
-      const n = cross(b, c)
-      const long = Math.sqrt(dot3(n, n))
-      const row = [
-        ...A,
-        ...b,
-        ...c,
-        1 / dot3(b, b),
-        1 / dot3(c, c),
-        1 / dot3(s, s),
-        ...n.map((x) => x / long),
-        ...cross(n, b),
-        ...cross(n, s),
-        ...cross(c, n),
-        id,
-      ]
-      row.forEach((x, slot) => (G[g * 112 + slot * 4 + lane] = x))
-    }
-  })
+  fours.forEach((ids, g) => packFour(G, g, ids, triangles))
   const box = room.buffer(Float32Array, 4)
   box.set([...low, cell])
   const dims = room.buffer(Int32Array, 4)
   dims.set([...size, Math.max(...size)])
   return { start, G, box, dims }
 }
+
+/** Packs a body as `nearestTree` reads it: halved along its longest side until four triangles are left. */
+function packTree(triangles: Point[][], room: any) {
+  let inner = 0
+  while ((inner + 1) * 4 < triangles.length) inner = inner * 2 + 1
+  const sides = room.buffer(Float32Array, inner * 12 + 4)
+  const G = room.buffer(Float32Array, (inner + 1) * 112)
+  const halve = (node: number, ids: number[]) => {
+    const sorted = [0, 1, 2].map((k) => {
+      const at = (id: number) => triangles[id].reduce((s, p) => s + p[k], 0)
+      const order = [...ids].sort((a, b) => at(a) - at(b))
+      return { order, long: at(order[order.length - 1]) - at(order[0]) }
+    })
+    if (node >= inner) packFour(G, node - inner, ids, triangles)
+    else {
+      const { order } = sorted.reduce((a, b) => (b.long > a.long ? b : a))
+      halve(node * 2 + 1, order.slice(0, order.length >> 1))
+      halve(node * 2 + 2, order.slice(order.length >> 1))
+    }
+    if (node === 0) return
+    const [parent, second] = [(node - 1) >> 1, (node - 1) & 1]
+    const points = ids.flatMap((id) => triangles[id])
+    for (let k = 0; k < 3; k++) {
+      const xs = points.map((p) => p[k])
+      sides[parent * 12 + k * 4 + second] = Math.min(...xs)
+      sides[parent * 12 + k * 4 + 2 + second] = Math.max(...xs)
+    }
+  }
+  halve(
+    0,
+    triangles.map((_, id) => id)
+  )
+  const later = room.buffer(Int32Array, 32)
+  const offs = room.buffer(Float32Array, 32)
+  return { sides, G, later, offs, inner }
+}
+
+/** From the arguments after a search: how far each point is, and how far from the triangle it names. */
+const metres = (
+  triangles: Point[][],
+  P: Float32Array,
+  out: Float32Array,
+  tri: Float32Array
+) => [
+  ...Array.from(out, Math.sqrt),
+  ...Array.from(tri, (t, v) =>
+    Math.sqrt(toTriangle([P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], triangles[t]))
+  ),
+]
+
+describe('nearestTree', () => {
+  it('is within what its file says of every triangle, near a body and far from it', async () => {
+    const m = await beside(corpus('nearest-tree.kernels.ts'))
+    const n = 200
+    // a body that is one box, and one of many
+    for (const triangles of [body(24).slice(0, 3), body(24)]) {
+      const t = packTree(triangles, m.kernels)
+      const P = Float32Array.from(
+        { length: n * 3 },
+        (_, i) => (random() * 2 - 1) * (i < 30 ? 5 : 1)
+      )
+      const none = () => new Float32Array(n)
+      const most = checkKernels({
+        ...m,
+        javascript: { nearestTreePlain },
+        calls: {
+          nearestTree: [
+            [P, t.sides, t.G, t.later, t.offs, none(), none(), t.inner, n],
+          ],
+        },
+        compare: {
+          nearestTree: ([P, , , , , out, tri]: any[]) =>
+            metres(triangles, P, out, tri),
+        },
+      })
+      expect(most.nearestTree).toBeGreaterThan(0) // it did compare something
+    }
+  })
+})
 
 describe('nearest', () => {
   it('is within what its file says of the JavaScript it names', async () => {
@@ -171,14 +259,8 @@ describe('nearest', () => {
       calls: { nearest: [[P, start, G, box, dims, none(), none(), n]] },
       // It gives squared distances, and between two triangles equally near it may name either.
       compare: {
-        nearest: ([P, , , , , out, tri]: any[]) => [
-          ...Array.from(out as Float32Array, Math.sqrt),
-          ...Array.from(tri as Float32Array, (t, v) =>
-            Math.sqrt(
-              toTriangle([P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], triangles[t])
-            )
-          ),
-        ],
+        nearest: ([P, , , , , out, tri]: any[]) =>
+          metres(triangles, P, out, tri),
       },
     })
     expect(most.nearest).toBeGreaterThan(0) // it did compare something

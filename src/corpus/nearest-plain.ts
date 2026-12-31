@@ -35,6 +35,21 @@ export function nearestPlain(
   return 0
 }
 
+/** The same for `nearest-tree.kernels.ts`, whose triangles are packed alike. */
+export function nearestTreePlain(
+  P: Float32Array,
+  _sides: Float32Array,
+  G: Float32Array,
+  _later: Int32Array,
+  _offs: Float32Array,
+  out: Float32Array,
+  tri: Float32Array,
+  inner: number,
+  n: number
+): void {
+  nearestPlain(P, Int32Array.of(inner + 1), G, P, _later, out, tri, n)
+}
+
 export type Point = [number, number, number]
 export const minus = (a: Point, b: Point): Point => [
   a[0] - b[0],

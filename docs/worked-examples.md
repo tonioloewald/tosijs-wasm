@@ -9,7 +9,7 @@ Four functions that were too slow: where each started, what changed, and where i
 | --- | --- | --- | --- | --- |
 | [Heat binding](#heat-binding-the-right-answer-to-the-wrong-question) | 447 ms | **14 ms** | 20 ms, of the old method | JavaScript |
 | [Garment binding](#garment-binding-430-ms-to-10) | 430 ms | **10 ms** | 8 ms, or 5 with AssemblyScript | JavaScript |
-| [Nearest point on a body](#nearest-point-on-a-body-both) | 109 ms | 19 ms | **3.1 ms** | JavaScript; the kernel is offered |
+| [Nearest point on a body](#nearest-point-on-a-body-both) | 385 ms | 12 ms | **5.3 ms** | JavaScript |
 | [Which are under the limit?](#which-are-under-the-limit) (a million numbers, half of them) | 3.9 ms | 0.5 ms | **0.3 ms** | |
 
 **In all four, most of the gain came from rethinking the JavaScript.** A kernel then speeds up what is left. Sometimes that
@@ -116,23 +116,31 @@ Draping cloth and evening out a mesh both ask the same question tens of thousand
 surface is nearest?
 
 **Where it started.** A grid of cells again. It tested a triangle once for every cell it lay
-in, and went on to cells that couldn't hold anything nearer. 12,000 points took 109 ms.
+in, and went on to cells that couldn't hold anything nearer. For 12,000 points that took 385 ms.
 
-**In JavaScript**, testing each triangle once and leaving out those cells brought it to 19 ms. It is the same method, and
+**In JavaScript**, testing each triangle once and leaving out those cells brought it to 29 ms. It is the same method, and
 less of it.
 
-**With a kernel**, four triangles at a time, it takes 3.1 ms.
+**In JavaScript again.** For a while we thought that was the best there was. But hands and a face have such small triangles
+that one cell holds dozens. A tree of boxes, each halved until about four triangles are left, takes 12 ms and gives the same
+answers.
 
-| 12,000 points, Chrome | started at | better JavaScript | kernel |
-| --- | --- | --- | --- |
-| a body of about 5,000 points | 109 ms | 19 ms | **3.1 ms** |
-| one of about 10,000 | 222 ms | 31 ms | **4.9 ms** |
+**With a kernel**, the four triangles of a leaf at once, the same tree takes 5.3 ms.
 
-This is what a kernel is for. It does a lot of arithmetic for each number it reads, the body stays in the kernel's memory from
-one call to the next, and the question is asked often enough for 16 ms to matter.
+| 12,000 points, Chrome | started at | a better grid | a tree | a kernel, with the tree |
+| --- | --- | --- | --- | --- |
+| up to 1 cm from the body | 385 ms | 29 ms | 12 ms | **5.3 ms** |
+| up to 5 cm | 454 ms | 54 ms | 18 ms | **7.2 ms** |
 
-**What to take from it:** the kernel is 35 times faster than the original and 6 times faster than good JavaScript. Only the second
-number says what the kernel is worth.
+The body has 13,380 points; an M5 Max, busy with other work, and 9 new browsers for each. We offered tosijs-3d the tree. Its functions ask about one point at a time, and a kernel is only worth
+calling for many.
+
+**Checking one against the other found a mistake**, in the JavaScript. A few points were up to 0.09 mm out, near triangles
+so small that it took them for a single point. The kernel had them right.
+
+**What to take from it:** until 0.2.1, this page said that the kernel was 6 times faster than good JavaScript. It is a little over twice
+as fast as better JavaScript. The number you give for a kernel is only as good as the JavaScript beside it, so when that gets better, measure
+again.
 
 ## Which are under the limit?
 

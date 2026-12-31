@@ -33,11 +33,11 @@ points at a time (headless Chrome, on an M-series Mac, December 2026):
 
 | Optimization strategy | Time |
 | --- | --- |
-| none | 109 ms |
-| better JavaScript | 19 ms |
-| a kernel | 3.1 ms |
+| none | 385 ms |
+| better JavaScript | 12 ms |
+| a kernel | 5.3 ms |
 
-Better JavaScript saved 90 of the 109 ms, so try that first.
+Better JavaScript saved 373 of the 385 ms, so try that first. [How each got there](https://wasm.tosijs.net/worked-examples/#nearest-point-on-a-body-both).
 
 ## How to use it
 
