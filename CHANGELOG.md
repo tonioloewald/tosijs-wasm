@@ -2,7 +2,7 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.2.1] - 2026-12-31
 
 Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, so `--check` fails until you do. Kernels
 that compiled before still do, and give the same answers.
@@ -16,6 +16,8 @@ that compiled before still do, and give the same answers.
 - **A module loads faster**: it is decoded in half the time, 0.3 ms less for one of 13 kB.
 - **Modules are smaller**, one of 13 kB by 7%: a value that nobody reads isn't saved any more, and the place of `xs[2]` is
   worked out when it is compiled. Its first call in Chrome takes 5% less, 10.3 ms instead of 10.8; later calls are the same.
+- **Three new pages**: worked examples, from where each started to where it finished; how we make things faster; and how we
+  test on agents.
 - **Large kernels start a little faster.** A variable that is done with gives its place to another. One set of kernels with
   many variables took 5% less on its first call in Chrome; later calls are the same.
 
