@@ -1,0 +1,278 @@
+<!--{"title": "Worked examples", "order": 30, "description": "Four slow functions made fast: where each started, what changed, and where it finished. Two of them ended without WebAssembly."}-->
+
+# Worked examples
+
+Four functions that were too slow: where each started, what changed, and where it finished. Three are from
+[tosijs-3d](https://3d.tosijs.net), and did their work while somebody waited. The last one is small enough to run here.
+
+| | started at | best JavaScript | kernel | in use or offered |
+| --- | --- | --- | --- | --- |
+| [Heat binding](#heat-binding-the-right-answer-to-the-wrong-question) | 447 ms | **14 ms** | 20 ms, of the old method | JavaScript |
+| [Garment binding](#garment-binding-430-ms-to-10) | 432 ms | **10 ms** | faster still, by a few ms | JavaScript |
+| [Nearest point on a body](#nearest-point-on-a-body-both) | 109 ms | 19 ms | **3.1 ms** | JavaScript; the kernel is offered |
+| [Which are under the limit?](#which-are-under-the-limit) (a million numbers, half of them) | 4.3 ms | 0.5 ms | **0.3 ms** | |
+
+**In all four, most of the gain came from rethinking the JavaScript.** A kernel then speeds up what is left. Sometimes that
+is too little to be worth it, and the kernel has done its job by making somebody look.
+[Making it faster](https://wasm.tosijs.net/making-it-faster/) is how we go about it in general.
+
+## Heat binding: the right answer to the wrong question
+
+A character's skin follows its bones. How much each bone pulls on each point is worked out as if the bones were hot and the
+warmth spread through the skin.
+
+**Where it started.** For each of 52 bones, the function solved a system of 5,208 equations by getting closer step by step.
+That took 447 to 490 ms, and the page froze while it ran.
+
+**The kernel.** Those steps are multiplying and adding over long arrays, which suits SIMD. Four bones at a time, in singles, took
+20 ms: 22 times faster. It looked like the perfect demo.
+
+**Then came the rethink.** Every bone has the same matrix, and only the right-hand side differs. So the
+matrix can be factored once, and after that each bone takes very little arithmetic. In plain JavaScript that took **14 ms**, and
+it is exact, where the kernel stopped when it was near enough.
+
+| the solve, in Chrome | step by step | the kernel | factored once, JavaScript |
+| --- | --- | --- | --- |
+| 5,208 points, 52 bones | 447 to 490 ms | 20 ms | **14 ms** |
+| 10,582 points, 52 bones | 1,134 to 1,307 ms | 59 ms | **30 ms** |
+
+tosijs-3d wrote of the kernel that its numbers were "a fair measurement of the wrong algorithm".
+
+**And again.** We later gave the original function to an agent with nothing but the goal. It found the same idea by itself and
+went further: each bone is solved only near its borders with other bones, and half the lines of sight are never
+tested, because nothing used them. The whole function, with the test of which skin each bone can see,
+against tosijs-3d's version of the day:
+
+| the whole function, first call in Chrome | tosijs-3d's | the agent's |
+| --- | --- | --- |
+| 11,671 points | 134 ms | **89 ms** |
+| 46,635 points | 598 ms | **247 ms** |
+
+**What to take from it:** the kernel was not wasted. It set the mark that the JavaScript had to beat, and working a function out
+for WebAssembly makes you look at what it really does.
+
+## Garment binding: 430 ms to 10
+
+A garment made in another program is tied to a body: for each of its points, find the nearest triangle of the skin.
+
+**Where it started.** The space round the body was a grid of cells, held in a `Map` with keys such as `"3,-1,12"`. For each
+point it looked in its own cell, then in the ring of cells round that, and so on:
+
+```typescript
+for (const t of grid.get(key(cx + dx, cy + dy, cz + dz)) ?? []) {
+  if (seen.has(t)) continue
+  seen.add(t)
+  const a = at(triangles[t * 3]) // a new array, and so for b, c, w and q
+```
+
+That is short and obviously correct, and it had been fast enough. For a top of 6,240 points on a body of 26,756 triangles
+it took **432 ms**.
+
+**What changed.** An agent was given the function and the goal, without any tool:
+
+- **A tree of boxes instead of the grid.** Each step down the tree rules out about half of what is left. A 4 cm cell could hold a
+  great many triangles, and every one was tested.
+- **Each search starts from the last one's answer.** Points that follow each other in a mesh are nearly always neighbours, so most
+  of the tree is ruled out at once.
+- **A cheap test before the expensive one.** Is the disc round the triangle near enough? That leaves about ten triangles
+  per point for the exact test.
+- **Only what is needed is built.** A branch of the tree is split when a search first gets there. The garment isn't
+  near the face or the feet, where most triangles are.
+- **Nothing is allocated per point.** No strings, sets or small arrays, only a few typed arrays that are reused.
+
+| in Chrome | before | after |
+| --- | --- | --- |
+| a top, 6,240 points: first call | 432 ms | **10.3 ms** |
+| the same, sixth call | 425 ms | **5.4 ms** |
+| trousers, 1,657 points: first call | 35 ms | **5.3 ms** |
+
+**The answers are the same to the last bit.** That took some care. When two triangles are exactly the same distance away, the new version has
+to choose the one the old grid would have met first, because that decides which skin the cloth follows.
+
+**Would a kernel be faster?** Yes. Other agents had tosijs-wasm or AssemblyScript available. On a garment of 15,292 points:
+
+| 15,292 points, Chrome | first call, with loading | sixth call |
+| --- | --- | --- |
+| before | 1,682 ms | 1,668 ms |
+| JavaScript | 25 ms | 18 ms |
+| tosijs-wasm, the best of three | 12 ms | 6.5 ms |
+| AssemblyScript, the best of three | 9.5 ms | 6.6 ms |
+
+The JavaScript saved 1,657 ms, and a kernel saves another 13 to 16, on something that happens once when a garment is imported. We
+offered tosijs-3d the JavaScript.
+
+**What to take from it:** all nine agents started by replacing the grid with a tree, whichever tool they had. That first step
+is what mattered most.
+
+## Nearest point on a body: both
+
+Draping cloth and evening out a mesh both ask the same question tens of thousands of times: which point of this
+surface is nearest?
+
+**Where it started.** A grid of cells again. It tested a triangle once for every cell it lay
+in, and went on to cells that couldn't hold anything nearer. 12,000 points took 109 ms.
+
+**In JavaScript**, testing each triangle once and leaving out those cells brought it to 19 ms. It is the same method, and
+less of it.
+
+**With a kernel**, four triangles at a time, it takes 3.1 ms.
+
+| 12,000 points, Chrome | started at | better JavaScript | kernel |
+| --- | --- | --- | --- |
+| a body of about 5,000 points | 109 ms | 19 ms | **3.1 ms** |
+| one of about 10,000 | 222 ms | 31 ms | **4.9 ms** |
+
+This is what a kernel is for. It does a lot of arithmetic for each number it reads, the body stays in the kernel's memory from
+one call to the next, and the question is asked often enough for 16 ms to matter.
+
+**What to take from it:** the kernel is 35 times faster than the original and 6 times faster than good JavaScript. Only the second
+number says what the kernel is worth.
+
+## Which are under the limit?
+
+Make a list of which numbers are under a limit. It is one line of JavaScript, and it hides a common reason
+for slow loops. Run it, then change the kernel or the limits.
+
+```html
+<button>Measure</button>
+<table></table>
+```
+
+```js
+import { load } from 'tosijs-wasm/demo'
+
+const N = 1000000 // numbers from 0 to 1, in no order
+const LIMITS = [0.03, 0.5, 0.95] // so this part of them is under it
+
+const { under, space } = await load(`
+/** Lists which of xs are under the limit. Returns how many. */
+export function under(xs: Float32Array, n: i32, limit: f32, list: Int32Array): i32 {
+  const limits = f32x4_splat(limit)
+  const fours = n - (n % 4)
+  let k = 0
+  for (let i = 0; i < fours; i += 4) {
+    // a bit for each of the four: 1 if it is under
+    const bits = f32x4_bitmask(f32x4_lt(f32x4_load(xs, i * 4), limits))
+    list[k] = i
+    k += bits & 1
+    list[k] = i + 1
+    k += (bits >> 1) & 1
+    list[k] = i + 2
+    k += (bits >> 2) & 1
+    list[k] = i + 3
+    k += (bits >> 3) & 1
+  }
+  for (let i = fours; i < n; i++) {
+    list[k] = i
+    k += xs[i] < limit ? 1 : 0
+  }
+  return k
+}
+`)
+
+// As anybody would write it.
+function withIf(xs, n, limit, list) {
+  let k = 0
+  for (let i = 0; i < n; i++) if (xs[i] < limit) list[k++] = i
+  return k
+}
+
+// Always writes, and moves on only if it was right to.
+function withoutIf(xs, n, limit, list) {
+  let k = 0
+  for (let i = 0; i < n; i++) {
+    list[k] = i
+    k += +(xs[i] < limit)
+  }
+  return k
+}
+
+const button = preview.querySelector('button')
+const results = preview.querySelector('table')
+const names = ['Milliseconds', 'with if', 'without', 'kernel', 'Same list']
+const show = (cells, tag = 'td') =>
+  cells.forEach((cell, i) => {
+    const one = document.createElement(i ? tag : 'th')
+    one.textContent = cell
+    results.rows[i].append(one)
+  })
+// The middle of many runs, each long enough for a coarse clock.
+const time = (job) => {
+  const runs = []
+  for (let i = 0; i < 9; i++) {
+    let n = 0
+    const start = performance.now()
+    do {
+      job()
+      n++
+    } while (performance.now() - start < 12)
+    runs.push((performance.now() - start) / n)
+  }
+  return runs.sort((a, b) => a - b)[4]
+}
+
+button.addEventListener('click', async () => {
+  button.disabled = true
+  results.replaceChildren()
+  for (const name of names) results.insertRow()
+  show(names, 'th')
+  const numbers = Float32Array.from({ length: N }, () => Math.random())
+  const room = space()
+  // in the kernel's memory, so that nothing is copied
+  const [xs, list] = [room.buffer(Float32Array, N), room.buffer(Int32Array, N)]
+  xs.set(numbers)
+  const lists = [new Int32Array(N), new Int32Array(N)]
+  for (const limit of LIMITS) {
+    await new Promise((done) => setTimeout(done, 30))
+    if (!preview.isConnected) return room.free()
+    const times = [
+      time(() => withIf(numbers, N, limit, lists[0])),
+      time(() => withoutIf(numbers, N, limit, lists[1])),
+      time(() => under(xs, N, limit, list)),
+    ]
+    const count = under(xs, N, limit, list)
+    const same =
+      count === withIf(numbers, N, limit, lists[0]) &&
+      count === withoutIf(numbers, N, limit, lists[1]) &&
+      lists.every((l) => l.subarray(0, count).every((at, i) => at === list[i]))
+    show([`${Math.round(limit * 100)}% under`, ...times.map((ms) => ms.toFixed(2)), same ? 'yes' : 'NO'])
+  }
+  room.free()
+  button.disabled = false
+})
+```
+
+```css
+.preview button {
+  margin: 10px;
+}
+.preview table {
+  margin: 0 6px 10px;
+  font-size: 14px;
+  line-height: 1.3;
+  border-collapse: collapse;
+}
+.preview th,
+.preview td {
+  padding: 5px 6px;
+  text-align: right;
+  border-bottom: 1px solid #8884;
+}
+```
+
+**Why is `if` slow at a half, and not at the ends?** A processor doesn't wait for the result of a test. It guesses, and carries on. When the guess was
+wrong, it throws away what it did and starts again from there. At 3% or 95% it is nearly always right. At a half, with the numbers in random
+order, it is wrong half the time.
+
+**So don't make it guess.** Write every number in the list, and move on only if it belonged there. That is more
+work, and in our measurements it was eight times faster, in plain JavaScript. The kernel does the same for four at a time.
+
+**What to take from it:** the change that mattered needed no tool.
+
+## Where the numbers are from
+
+All times are from headless Chrome on Apple silicon, and most were taken on a machine that was busy with other work, so
+trust the ratios more than the milliseconds. Copies to and from a kernel's memory are counted. No phone, headset, Firefox or Safari was
+measured. Those of heat binding and of the nearest point are
+[tosijs-3d's own](https://github.com/tonioloewald/tosijs-3d/blob/main/reviews/wasm-kernel-2026-12-27.md), and the garment round is written up
+[in our repository](https://github.com/tonioloewald/tosijs-wasm/blob/main/reviews/garment-2026-12.md).

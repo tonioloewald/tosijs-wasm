@@ -139,7 +139,7 @@ test('the kernels agree with their JavaScript', () => {
 
 ## What it may contain
 
-A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this much of it:
+A kernel is a function over numbers and typed arrays. Its body is JavaScript, but only this part of it:
 
 - `let` and `const`, assignment (`+=`, `^=`, `>>>=` and the like, `++` and `--` too)
 - `if` and `else`, `? :`, `&&`, `||`, `!`

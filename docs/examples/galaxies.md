@@ -275,7 +275,7 @@ requestAnimationFrame(frame)
 ## What to look at
 
 - **The work grows with the square.** Twice the stars are four times the pulls. A simulation that has to go further
-  than this changes the method first, and lets a far group of stars pull as one. That helps JavaScript as much.
+  than this changes the method first, and lets a far group of stars pull as one. That helps JavaScript just as much.
 - **The kernel does more work, and is still faster.** JavaScript works out each pair once and gives both stars their pull.
   The kernel works out every pair twice, and so only ever writes to one star at a time.
 - **Memory hardly matters here.** The stars are kept in the kernel's memory, but 6,000 are little to copy. This is

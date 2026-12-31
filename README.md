@@ -2,13 +2,21 @@
 
 # tosijs-wasm
 
+<div align="center" style="margin: 20px">
+  <img width="200" height="200" alt="tosijs-wasm logo" src="https://wasm.tosijs.net/favicon.svg">
+</div>
+
 Write a small function over typed arrays beside the TypeScript that uses it, and get WebAssembly,
 four numbers at a time if you want it. There is no toolchain to install: it brings one small
 dependency (acorn), and what it writes imports nothing.
 
-> **It is new.** Until 1.0, what it offers may still change; the
-> [changelog](https://wasm.tosijs.net/CHANGELOG/) says how. The compiler comes from
+> **The package is new, but the compiler isn't.** It is derived from the inline WebAssembly in
 > [tjs-lang](https://www.npmjs.com/package/tjs-lang).
+>
+> **Versions:** a breaking change normally means a new minor version, and small features and fixes are patches. Now and then a
+> patch breaks towards correctness, when what it changes was already wrong. The
+> [changelog](https://wasm.tosijs.net/CHANGELOG/) marks every breaking change as BREAKING and says what to do. If you can't
+> take one in a patch, pin an exact version.
 
 **Start here:** [two kernels to edit and run](https://wasm.tosijs.net/getting-started/) in the page, each beside its
 JavaScript.

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, so `--check` fails until you do. Kernels
+that compiled before still do, and give the same answers.
+
 - **A function without `export` can take and return vectors**: `function sum(v: f32x4): f32`. A variable can say it is one.
 - **`xs[i]++`**, and `--`, on an element of an array.
 - **`f32x4_bitmask` and `f64x2_bitmask`** make a mask a number, with a bit for each lane, and **`Math.clz32`** finds a bit in

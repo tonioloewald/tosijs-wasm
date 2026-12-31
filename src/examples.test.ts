@@ -48,6 +48,26 @@ it('vector search finds the row JavaScript finds', async () => {
   }
 })
 
+it('which are under the limit: the kernel lists what JavaScript lists', async () => {
+  const { under, withIf, withoutIf } = await example(
+    'worked-examples',
+    'const button =',
+    ['under', 'withIf', 'withoutIf']
+  )
+  for (const n of [0, 1, 3, 4, 7, 1000, 1003])
+    for (const limit of [-1, 0, 0.03, 0.5, 0.95, 2]) {
+      const xs = Float32Array.from({ length: n }, (_, i) =>
+        i % 50 === 7 ? NaN : i % 50 === 9 ? Math.fround(limit) : random()
+      )
+      const lists = [under, withIf, withoutIf].map((f) => {
+        const list = new Int32Array(n)
+        return [...list.subarray(0, f(xs, n, Math.fround(limit), list))]
+      })
+      const want = [...xs.keys()].filter((i) => xs[i] < Math.fround(limit))
+      for (const list of lists) expect(list).toEqual(want)
+    }
+})
+
 it('the starfield is the same picture, but for rounding', async () => {
   const { fly, flyJS } = await example('examples/starfield', 'const room =', [
     'fly',
