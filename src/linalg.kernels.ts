@@ -7,7 +7,8 @@
  *
  *     export { multiply, topMatches } from 'tosijs-wasm/linalg.kernels'
  *
- * After an array comes where to start in it, counted in elements: `dot(table, row * width, query, 0, width)`.
+ * After an array comes where to start in it, counted in elements: `dot(table, row * width, query, 0, width)`. A part of
+ * an array that stays in the kernels' memory can't be passed as an array of its own.
  *
  * A vector of three is an `f32x4` with x, y and z, whose fourth lane is free. A quaternion is x, y, z, w.
  *
@@ -115,11 +116,12 @@ export function addScaled(
  */
 export function normalizeRows(
   table: Float32Array,
+  i: i32,
   rows: i32,
   width: i32
 ): void {
   for (let row = 0; row < rows; row++) {
-    const at = row * width
+    const at = i + row * width
     const square = dot(table, at, table, at, width)
     if (square > 0) scale(table, at, 1 / Math.sqrt(square), width)
   }
@@ -135,14 +137,16 @@ function scale(xs: Float32Array, i: i32, by: f32, n: i32): void {
 
 /**
  * The rows of a table with the largest dot product with the query, the largest first: their numbers in `which`, and the
- * products in `scores`. Both need room for `count`. Gives how many there are: fewer than `count` if the table has
+ * products in `scores`. Both are filled from their start, and need room for `count`. Gives how many there are: fewer than `count` if the table has
  * fewer. Of two that are equal the first row comes first, and a row whose product is NaN is left out.
  */
 export function topMatches(
   table: Float32Array,
+  i: i32,
   rows: i32,
   width: i32,
   query: Float32Array,
+  j: i32,
   count: i32,
   which: Int32Array,
   scores: Float32Array
@@ -150,7 +154,7 @@ export function topMatches(
   if (count <= 0) return 0
   let have = 0
   for (let row = 0; row < rows; row++) {
-    const score = dot(table, row * width, query, 0, width)
+    const score = dot(table, i + row * width, query, j, width)
     if (score !== score) continue
     if (have === count && score <= scores[count - 1]) continue
     let at = have
@@ -172,14 +176,18 @@ export function topMatches(
  */
 export function multiply(
   a: Float32Array,
+  i: i32,
   b: Float32Array,
+  j: i32,
   out: Float32Array,
+  o: i32,
   rows: i32,
   n: i32,
   columns: i32
 ): void {
   if (columns === 1) {
-    for (let row = 0; row < rows; row++) out[row] = dot(a, row * n, b, 0, n)
+    for (let row = 0; row < rows; row++)
+      out[o + row] = dot(a, i + row * n, b, j, n)
     return
   }
   // blocks of 4 rows by 8 columns, whose sums all stay out of memory until they are done
@@ -187,11 +195,22 @@ export function multiply(
   let row = 0
   for (; row <= rows - 4; row += 4)
     for (let column = 0; column < wide; column += 8)
-      block(a, row * n, b, column, out, row * columns + column, n, columns)
+      block(
+        a,
+        i + row * n,
+        b,
+        j + column,
+        out,
+        o + row * columns + column,
+        n,
+        columns
+      )
   // and what is left over
   if (wide < columns)
-    for (let r = 0; r < row; r++) restOfRow(a, b, out, r, n, columns, wide)
-  for (; row < rows; row++) restOfRow(a, b, out, row, n, columns, 0)
+    for (let r = 0; r < row; r++)
+      restOfRow(a, i + r * n, b, j, out, o + r * columns, n, columns, wide)
+  for (; row < rows; row++)
+    restOfRow(a, i + row * n, b, j, out, o + row * columns, n, columns, 0)
 }
 
 function block(
@@ -244,22 +263,23 @@ function block(
 /** A row of the product, from one of its columns on. */
 function restOfRow(
   a: Float32Array,
+  i: i32,
   b: Float32Array,
+  j: i32,
   out: Float32Array,
-  row: i32,
+  o: i32,
   n: i32,
   columns: i32,
   from: i32
 ): void {
-  const to = row * columns
-  for (let c = from; c < columns; c++) out[to + c] = 0
+  for (let c = from; c < columns; c++) out[o + c] = 0
   for (let k = 0; k < n; k++)
     addScaled(
       b,
-      k * columns + from,
-      a[row * n + k],
+      j + k * columns + from,
+      a[i + k],
       out,
-      to + from,
+      o + from,
       columns - from
     )
 }
@@ -362,7 +382,9 @@ export function mat4Points(
   m: Float32Array,
   i: i32,
   points: Float32Array,
+  j: i32,
   out: Float32Array,
+  o: i32,
   n: i32
 ): void {
   const a = f32x4_load(m, i * 4)
@@ -371,7 +393,8 @@ export function mat4Points(
   const d = f32x4_load(m, i * 4 + 48)
   let k = 0
   for (; k <= n - 4; k += 4) {
-    const at = k * 12
+    const at = (j + k * 3) * 4
+    const to = (o + k * 3) * 4
     const u = f32x4_load(points, at) // x y z x
     const v = f32x4_load(points, at + 16) // y z x y
     const w = f32x4_load(points, at + 32) // z x y z
@@ -379,19 +402,20 @@ export function mat4Points(
     const q = move(a, b, c, d, f32x4_shuffle(u, v, 3, 4, 5, 6))
     const r = move(a, b, c, d, f32x4_shuffle(v, w, 2, 3, 4, 5))
     const s = move(a, b, c, d, f32x4_shuffle(w, w, 1, 2, 3, 0))
-    f32x4_store(out, at, f32x4_replace_lane(p, 3, f32x4_extract_lane(q, 0)))
+    f32x4_store(out, to, f32x4_replace_lane(p, 3, f32x4_extract_lane(q, 0)))
     f32x4_store(
       out,
-      at + 16,
+      to + 16,
       f32x4_shuffle(f32x4_shuffle(q, q, 0, 0, 1, 2), r, 2, 3, 4, 5)
     )
     f32x4_store(
       out,
-      at + 32,
+      to + 32,
       f32x4_shuffle(f32x4_shuffle(r, r, 2, 2, 2, 2), s, 3, 4, 5, 6)
     )
   }
-  for (; k < n; k++) store3(out, k * 3, move(a, b, c, d, load3(points, k * 3)))
+  for (; k < n; k++)
+    store3(out, o + k * 3, move(a, b, c, d, load3(points, j + k * 3)))
 }
 
 /** `combine`, where the fourth is 1. */
@@ -575,23 +599,29 @@ export function quatSlerp(a: f32x4, b: f32x4, t: f32): f32x4 {
  */
 export function quatSlerps(
   a: Float32Array,
+  i: i32,
   b: Float32Array,
+  j: i32,
   t: f32,
   out: Float32Array,
+  o: i32,
   n: i32
 ): void {
   const share = between(t)
   const rest = f32x4_sub(f32x4_splat(1), share)
-  let i = 0
-  for (; i <= (n - 4) * 16; i += 64) {
-    const a0 = f32x4_load(a, i)
-    const a1 = f32x4_load(a, i + 16)
-    const a2 = f32x4_load(a, i + 32)
-    const a3 = f32x4_load(a, i + 48)
-    const b0 = f32x4_load(b, i)
-    const b1 = f32x4_load(b, i + 16)
-    const b2 = f32x4_load(b, i + 32)
-    const b3 = f32x4_load(b, i + 48)
+  let k = 0
+  for (; k <= n - 4; k += 4) {
+    const x = (i + k * 4) * 4
+    const y = (j + k * 4) * 4
+    const to = (o + k * 4) * 4
+    const a0 = f32x4_load(a, x)
+    const a1 = f32x4_load(a, x + 16)
+    const a2 = f32x4_load(a, x + 32)
+    const a3 = f32x4_load(a, x + 48)
+    const b0 = f32x4_load(b, y)
+    const b1 = f32x4_load(b, y + 16)
+    const b2 = f32x4_load(b, y + 32)
+    const b3 = f32x4_load(b, y + 48)
     // the cosine of each pair in a lane
     const cosine = addPairs(
       addPairs(f32x4_mul(a0, b0), f32x4_mul(a1, b1)),
@@ -603,7 +633,7 @@ export function quatSlerps(
     const q = signed(f32x4_div(sineOver(angle, share), whole), cosine)
     f32x4_store(
       out,
-      i,
+      to,
       f32x4_add(
         f32x4_mul(a0, f32x4_shuffle(p, p, 0, 0, 0, 0)),
         f32x4_mul(b0, f32x4_shuffle(q, q, 0, 0, 0, 0))
@@ -611,7 +641,7 @@ export function quatSlerps(
     )
     f32x4_store(
       out,
-      i + 16,
+      to + 16,
       f32x4_add(
         f32x4_mul(a1, f32x4_shuffle(p, p, 1, 1, 1, 1)),
         f32x4_mul(b1, f32x4_shuffle(q, q, 1, 1, 1, 1))
@@ -619,7 +649,7 @@ export function quatSlerps(
     )
     f32x4_store(
       out,
-      i + 32,
+      to + 32,
       f32x4_add(
         f32x4_mul(a2, f32x4_shuffle(p, p, 2, 2, 2, 2)),
         f32x4_mul(b2, f32x4_shuffle(q, q, 2, 2, 2, 2))
@@ -627,15 +657,23 @@ export function quatSlerps(
     )
     f32x4_store(
       out,
-      i + 48,
+      to + 48,
       f32x4_add(
         f32x4_mul(a3, f32x4_shuffle(p, p, 3, 3, 3, 3)),
         f32x4_mul(b3, f32x4_shuffle(q, q, 3, 3, 3, 3))
       )
     )
   }
-  for (; i < n * 16; i += 16)
-    f32x4_store(out, i, quatSlerp(f32x4_load(a, i), f32x4_load(b, i), t))
+  for (; k < n; k++)
+    f32x4_store(
+      out,
+      (o + k * 4) * 4,
+      quatSlerp(
+        f32x4_load(a, (i + k * 4) * 4),
+        f32x4_load(b, (j + k * 4) * 4),
+        t
+      )
+    )
 }
 
 /** `t` in all four, and no less than 0 or more than 1. */

@@ -48,6 +48,12 @@ const unit = () => {
   const long = Math.hypot(...q)
   return q.map((x) => x / long)
 }
+/** The same in a longer array, from number `at` on, with others round it. */
+const inside = (xs: ArrayLike<number>, at: number) => {
+  const all = numbers(xs.length + at + 2, 50)
+  all.set(xs, at)
+  return all
+}
 /** What a kernel of `out` arrays gives. */
 const got = (size: number, kernel: (out: Float32Array) => void) => {
   const out = new Float32Array(size)
@@ -104,8 +110,11 @@ describe('vectors of any length', () => {
         const long = Math.hypot(...table.subarray(at, at + width))
         for (let k = at; k < at + width; k++) want[k] = table[k] / long
       }
-      K.normalizeRows(table, 5, width)
-      near(table, want, 2e-7)
+      const all = inside(table, 3)
+      const then = all.slice()
+      then.set(want, 3)
+      K.normalizeRows(all, 3, 5, width)
+      near(all, then, 2e-7)
     }
   })
 
@@ -131,7 +140,10 @@ describe('vectors of any length', () => {
         .filter(({ score }) => score === score)
         .sort((a, b) => b.score - a.score || a.row - b.row)
         .slice(0, count)
-      const have = K.topMatches(table, rows, width, query, count, which, scores)
+      const have = K.topMatches(
+        ...[inside(table, 5), 5, rows, width, inside(query, 2), 2],
+        ...[count, which, scores]
+      )
       expect(have).toBe(want.length)
       const rest = Array(count + 2 - have).fill(-7)
       expect([...which]).toEqual([...want.map((w) => w.row), ...rest])
@@ -147,7 +159,7 @@ describe('vectors of any length', () => {
     for (let count = 1; count <= 6; count++) {
       const which = new Int32Array(count)
       const scores = new Float32Array(count)
-      K.topMatches(table, 6, 1, Float32Array.of(1), count, which, scores)
+      K.topMatches(table, 0, 6, 1, table, 0, count, which, scores)
       expect([...which]).toEqual([1, 3, 5, 2, 4, 0].slice(0, count))
     }
   })
@@ -157,15 +169,17 @@ describe('vectors of any length', () => {
       for (const n of [0, 1, 2, 7, 20])
         for (const columns of [1, 2, 7, 8, 9, 16, 21]) {
           const [a, b] = [numbers(rows * n), numbers(n * columns)]
-          const out = new Float32Array(rows * columns + 3).fill(9)
+          const out = numbers(rows * columns + 6)
           const want = out.slice()
           for (let r = 0; r < rows; r++)
             for (let c = 0; c < columns; c++)
-              want[r * columns + c] = sum(
+              want[3 + r * columns + c] = sum(
                 n,
                 (k) => a[r * n + k] * b[k * columns + c]
               )
-          K.multiply(a, b, out, rows, n, columns)
+          K.multiply(
+            ...[inside(a, 1), 1, inside(b, 2), 2, out, 3, rows, n, columns]
+          )
           near(out, want, 2e-6)
         }
   })
@@ -244,11 +258,16 @@ describe('4 by 4 matrices', () => {
         )
         want.set(one.subarray(0, 3), i * 3)
       }
-      const out = points.slice()
-      K.mat4Points(m, 2, points, out, n)
-      near(out, want, 2e-6)
-      K.mat4Points(m, 2, points, points, n)
-      expect([...points]).toEqual([...out])
+      const out = numbers(n * 3 + 7)
+      const then = out.slice()
+      then.set(want.subarray(0, n * 3), 4)
+      const all = inside(points, 1)
+      K.mat4Points(m, 2, all, 1, out, 4, n)
+      near(out, then, 2e-6)
+      then.set(all)
+      then.set(out.subarray(4, 4 + n * 3), 1)
+      K.mat4Points(m, 2, all, 1, all, 1, n)
+      expect([...all]).toEqual([...then.subarray(0, all.length)])
     }
   })
 
@@ -421,10 +440,10 @@ describe('quaternions', () => {
           ),
           i
         )
-      const out = new Float32Array(n * 4 + 2).fill(3)
-      K.quatSlerps(a, b, 0.3, out, n)
-      near(out, want, 1.2e-7)
-      K.quatSlerps(a, b, 0.3, b, n)
+      const out = new Float32Array(n * 4 + 3).fill(3)
+      K.quatSlerps(inside(a, 2), 2, inside(b, 5), 5, 0.3, out, 1, n)
+      near(out, [3, ...want], 1.2e-7)
+      K.quatSlerps(a, 0, b, 0, 0.3, b, 0, n)
       near(b, want.subarray(0, n * 4), 1.2e-7)
     }
   })

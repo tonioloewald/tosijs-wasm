@@ -115,7 +115,7 @@ export function area(w: f64, h: f64): f64 { return w * h }`
     const passed = await import(join(dir, 'passed.wasm.ts'))
     const square = Float32Array.of(1, 2, 3, 4)
     const out = new Float32Array(4)
-    passed.multiply(square, square, out, 2, 2, 2)
+    passed.multiply(square, 0, square, 0, out, 0, 2, 2, 2)
     expect([...out]).toEqual([7, 10, 15, 22])
     expect(Object.keys(passed)).toContain('best')
     const module = await import(join(dir, 'use.wasm.ts'))

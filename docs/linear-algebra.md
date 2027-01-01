@@ -18,11 +18,11 @@ import { buffer, normalizeRows, topMatches } from './linalg.wasm'
 
 const table = buffer(Float32Array, rows * width) // stays in the kernels' memory
 table.set(embeddings)
-normalizeRows(table, rows, width)
+normalizeRows(table, 0, rows, width)
 
 const which = new Int32Array(10)
 const scores = new Float32Array(10)
-topMatches(table, rows, width, query, 10, which, scores) // the ten rows most like the query
+topMatches(table, 0, rows, width, query, 0, 10, which, scores) // the ten rows most like the query
 ```
 
 **From a kernel**, import them. Where there is a lot to do for each thing, this is the way, since a call from JavaScript costs
@@ -47,21 +47,22 @@ export function pose(
 
 ## What there is
 
-After an array comes **where to start in it, counted in elements**: `dot(table, row * width, query, 0, width)`.
+After an array comes **where to start in it, counted in elements**: `dot(table, row * width, query, 0, width)`. Nobody has to
+cut out a part of an array, and of one that stays in the kernels' memory you can't pass a part.
 
 | Vectors of any length | |
 | --- | --- |
 | `dot(a, i, b, j, n)` | the dot product. Of a vector with itself it is the length, squared |
 | `distanceSquared(a, i, b, j, n)` | how far apart they are, squared |
 | `addScaled(a, i, by, out, o, n)` | adds `a` times `by` to `out` |
-| `normalizeRows(table, rows, width)` | makes each row 1 long |
-| `topMatches(table, rows, width, query, count, which, scores)` | the rows with the largest dot products, the largest first. If the rows and the query are 1 long, that is the cosine |
-| `multiply(a, b, out, rows, n, columns)` | a matrix of `rows` by `n`, times one of `n` by `columns`. Each is row after row. With 1 column it is a matrix times a vector |
+| `normalizeRows(table, i, rows, width)` | makes each row 1 long |
+| `topMatches(table, i, rows, width, query, j, count, which, scores)` | the rows with the largest dot products, the largest first. Gives how many it found, and fills `which` and `scores` from their start. If the rows and the query are 1 long, that is the cosine |
+| `multiply(a, i, b, j, out, o, rows, n, columns)` | a matrix of `rows` by `n`, times one of `n` by `columns`. Each is row after row. With 1 column it is a matrix times a vector |
 
 | 4 by 4 matrices | |
 | --- | --- |
 | `mat4Multiply(a, i, b, j, out, o)` | `a` times `b`: first `b`, then `a` |
-| `mat4Points(m, i, points, out, n)` | moves points, which are x, y, z after each other |
+| `mat4Points(m, i, points, j, out, o, n)` | moves points, which are x, y, z after each other |
 | `mat4Invert(a, i, out, o)` | the inverse. Gives the determinant, or 0 where there is no inverse |
 | `mat4Compose(position, rotation, size, out, o)` * | the matrix that sizes, then turns, then moves |
 | `mat4Transform(m, i, v)` * | a matrix times one vector of four |
@@ -72,7 +73,7 @@ After an array comes **where to start in it, counted in elements**: `dot(table, 
 | `sum4(v)`, `dot3(a, b)`, `cross(a, b)` * | |
 | `quatMultiply(a, b)`, `quatRotate(q, v)` * | rotations as x, y, z, w. `quatMultiply` is first `b`, then `a` |
 | `quatSlerp(a, b, t)` * | from one rotation to another, the short way round |
-| `quatSlerps(a, b, t, out, n)` | the same for arrays of them, and over three times as fast |
+| `quatSlerps(a, i, b, j, t, out, o, n)` | the same for arrays of them, and over three times as fast |
 
 Those with a * take or give an `f32x4`, which JavaScript has no value for, so only a kernel can call them.
 
