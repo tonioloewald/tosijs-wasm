@@ -7,6 +7,11 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "files": ["src/index.ts", "src/kernel.ts", "src/check.ts"],
+  "files": [
+    "src/index.ts",
+    "src/kernel.ts",
+    "src/math.kernels.ts",
+    "src/check.ts"
+  ],
   "include": []
 }

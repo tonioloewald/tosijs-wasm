@@ -527,8 +527,6 @@ interface CompileContext {
   madeOf: Map<string, Set<string>>
   /** The types found so far. Asked again for each part, one inside sixty others took for ever. */
   types: WeakMap<acorn.Node, WasmValueType>
-  /** Whether we need to import Math functions */
-  needsMathImports: Set<string>
   /** Whether we need memory */
   needsMemory: boolean
   /** What the kernel says it returns, or nothing */
@@ -600,7 +598,6 @@ function createContext(
     places: [],
     nesting: 0,
     loops: [],
-    needsMathImports: new Set(),
     needsMemory: false,
     returns,
     scopeNames: new Set(params.map((p) => p.name)),
@@ -2805,6 +2802,9 @@ function changes(node: any): boolean {
   )
 }
 
+/** What src/math.kernels.ts has. */
+const IN_LIBRARY = ['sin', 'cos', 'exp', 'log', 'pow']
+
 /** Compile Math.xxx calls */
 function compileMathCall(
   method: string,
@@ -2864,28 +2864,21 @@ function compileMathCall(
     return []
   }
 
-  // Functions that need imports (sin, cos, etc.)
-  const needsImport = [
-    'sin',
-    'cos',
-    'tan',
-    'asin',
-    'acos',
-    'atan',
-    'atan2',
-    'exp',
-    'log',
-    'pow',
-  ]
-  if (needsImport.includes(method)) {
-    ctx.needsMathImports.add(method)
-    // Will be handled by import section
-    // For now, error
-    ctx.errors.push(`Math.${method} requires JS import (not yet implemented)`)
+  if (IN_LIBRARY.includes(method)) {
+    const four = args.some((arg) => inferExprType(arg, ctx) === 'f32x4')
+    const name = four ? `${method}4` : method
+    ctx.errors.push(
+      `WebAssembly has no \`Math.${method}\`, and the library has: ` +
+        `\`import { ${name} } from 'tosijs-wasm/math.kernels'\`, and \`${name}(…)\``
+    )
     return [Op.f64_const, ...encodeF64(0)]
   }
 
-  ctx.errors.push(`Unknown Math method: ${method}`)
+  ctx.errors.push(
+    Object.hasOwn(Math, method)
+      ? `WebAssembly has no \`Math.${method}\`, and a kernel can’t call JavaScript’s`
+      : `there is no \`Math.${method}\``
+  )
   return [Op.f64_const, ...encodeF64(0)]
 }
 

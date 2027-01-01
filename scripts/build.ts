@@ -1,7 +1,7 @@
 /** Builds what npm ships: `dist/index.js`, the command, the check, and the types. */
 import { buildSync } from 'esbuild'
 import { gzipSync } from 'node:zlib'
-import { chmodSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dir, '..')
@@ -29,6 +29,11 @@ buildSync({
   external: ['acorn'],
 })
 chmodSync(join(ROOT, 'dist/cli.js'), 0o755)
+// for other kernels to import: it is compiled into their modules
+copyFileSync(
+  join(ROOT, 'src/math.kernels.ts'),
+  join(ROOT, 'dist/math.kernels.ts')
+)
 for (const name of ['index', 'cli', 'check']) {
   const bytes = readFileSync(join(ROOT, `dist/${name}.js`))
   const size = (n: number) => `${(n / 1000).toFixed(0)} KB`

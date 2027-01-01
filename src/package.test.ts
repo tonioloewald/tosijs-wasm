@@ -1,6 +1,7 @@
 /** What npm ships: its types, as each kind of project finds them. */
 import { expect, it } from 'bun:test'
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,10 +34,16 @@ it('every entry has its types, under nodenext and for a bundler', async () => {
       ...['-p', 'tsconfig.build.json', '--outDir', join(home, 'dist')]
     )
     expect(await new Response(built.stdout).text()).toBe('')
+    // as scripts/build.ts does
+    copyFileSync(
+      join(ROOT, 'src/math.kernels.ts'),
+      join(home, 'dist/math.kernels.ts')
+    )
     writeFileSync(
       join(dir, 'use.ts'),
       `import { readKernels, writeModule, type Kernel } from 'tosijs-wasm'
 import { checkKernels } from 'tosijs-wasm/check'
+import { sin } from 'tosijs-wasm/math.kernels'
 import type { Checked, f64 } from 'tosijs-wasm/kernel'
 // @ts-expect-error: text, so its type was found
 export const text: number = writeModule(readKernels('').kernels)
@@ -44,6 +51,8 @@ export const text: number = writeModule(readKernels('').kernels)
 checkKernels({ file: '' })
 export const x: Checked<f64, () => number, 1> = f32x4_extract_lane(f32x4_splat(1), 0)
 export type K = Kernel
+// @ts-expect-error: a number, so its type was found
+export const s: string = sin(1)
 `
     )
     // A package of kernels, as docs/kernels.md says to make one. Its source wouldn't pass the settings below.
@@ -78,8 +87,9 @@ export function twice(v: f32x4): f32x4 { const unused = 1; return f32x4_add(v, v
       join(dir, 'use.kernels.ts'),
       `import type { f64 } from 'tosijs-wasm/kernel'
 import { at, twice } from 'vectors/v.kernels'
+import { cos } from 'tosijs-wasm/math.kernels'
 export function f(v: Float32Array): f64 {
-  return at(v, 1) + f32x4_extract_lane(twice(f32x4_load(v, 0)), 2)
+  return at(v, 1) + f32x4_extract_lane(twice(f32x4_load(v, 0)), 2) * cos(0)
 }`
     )
     // a memory, and nothing for JavaScript to put in it

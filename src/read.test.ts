@@ -237,7 +237,9 @@ export function g(x: f64): f64 {
 }`).split('\n')
     ).toEqual([
       'src/a.kernels.ts:3: `f`: Unknown identifier: b',
-      expect.stringMatching(/^src\/a.kernels.ts:5: `f`: Math\.sin/),
+      expect.stringMatching(
+        /^src\/a.kernels.ts:5: `f`: WebAssembly has no `Math\.sin`/
+      ),
       'src/a.kernels.ts:10: `g`: Parse error: Unexpected token',
     ])
   })

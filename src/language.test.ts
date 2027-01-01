@@ -945,7 +945,7 @@ describe('found by the first review (board #6100)', () => {
 
   it('a name every object has is no name here', () => {
     for (const name of ['constructor', 'toString', '__proto__', 'valueOf']) {
-      expect(refusedAs(`return Math.${name}(a)`)).toMatch(/Unknown Math method/)
+      expect(refusedAs(`return Math.${name}(a)`)).toMatch(/there is no `Math\./)
       expect(refusedAs(`return ${name}(a)`)).toMatch(/there is no kernel `/)
       expect(refusedAs(`let x: ${name} = 1\n  return x`)).toMatch(
         /a variable is an i32, f32 or f64/
