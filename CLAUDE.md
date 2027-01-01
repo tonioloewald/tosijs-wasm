@@ -23,7 +23,8 @@ this package, so there is time to get the shape right.
 | Memory: given back, its size chosen, copied only where needed | Works (`src/memory.test.ts`) |
 | Reading a file of kernels, `x.kernels.ts` (`src/read.ts`), with its types (`src/kernel.ts`) | Works |
 | Kernels from other files and packages (`src/open.ts`, linked in `src/read.ts`) | Works (`src/import.test.ts`) |
-| The library kernels can import: sine, cosine, exp, log, power (`src/math.kernels.ts`, [docs/math.md](docs/math.md)) | Works. Checked against 320-bit arithmetic in `src/math.test.ts` |
+| The library, for kernels to import: sine, cosine, exp, log, power (`src/math.kernels.ts`, [docs/math.md](docs/math.md)) | Works. Checked against 320-bit arithmetic in `src/math.test.ts` |
+| and linear algebra (`src/linalg.kernels.ts`, [docs/linear-algebra.md](docs/linear-algebra.md)) | Works |
 | The command that writes `x.wasm.ts` beside it (`src/command.ts`) | Works |
 | `--watch`, alone or beside a dev server (`src/watch.ts`) | Works |
 | Checking a kernel against its JavaScript version (`Checked`, and `src/check.ts` for a test) | Works |

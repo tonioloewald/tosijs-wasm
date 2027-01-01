@@ -154,13 +154,13 @@ function readOne(
     packages,
     passes,
   }
-  const names = new Set<string>()
-  const declare = (name: string, at: number) => {
-    if (names.has(name)) refuse(at, `\`${name}\` is declared twice`)
-    names.add(name)
+  // What a name means in the file, and what it means to others, are two things: `export { a as b } from` declares no `b`.
+  const names = { here: new Set<string>(), exported: new Set<string>() }
+  const declare = (name: string, at: number, where: keyof typeof names) => {
+    if (names[where].has(name)) refuse(at, `\`${name}\` is declared twice`)
+    names[where].add(name)
   }
-  const declareKernel = (name: string, at: number) => {
-    declare(name, at)
+  const notAnOperation = (name: string, at: number) => {
     const why = takenForOperation(name)
     if (why) refuse(at, why)
   }
@@ -222,8 +222,8 @@ function readOne(
       const [, name, mine = name] = said!
       const thing = theirs.exports.get(name)
       if (!thing) refuse(start, `${other.from} exports no \`${name}\``)
+      declare(mine, start, how === 'import' ? 'here' : 'exported')
       if ('value' in thing!) {
-        declare(mine, start)
         if (how === 'import') constants.set(mine, thing)
         else {
           exported[mine] = thing.value
@@ -231,7 +231,7 @@ function readOne(
         }
         continue
       }
-      declareKernel(mine, start)
+      notAnOperation(mine, start)
       if (how === 'import') {
         reach.set(mine, thing!)
         continue
@@ -286,7 +286,8 @@ function readOne(
     const constant = take(/(export\s+)?const\s+([A-Za-z_$][\w$]*)\s*/)
     if (constant) {
       const [, isExported, name] = constant
-      declare(name, start)
+      declare(name, start, 'here')
+      if (isExported) declare(name, start, 'exported')
       const said = take(/:([^=]*)(?==)/)?.[1].trim()
       if (said !== undefined && !Object.hasOwn(NUMBER_TYPES, said))
         refuse(
@@ -403,9 +404,13 @@ function readOne(
       checked,
     }
     kernels.push(kernel)
-    declareKernel(name, start)
+    declare(name, start, 'here')
+    notAnOperation(name, start)
     reach.set(name, { kernel, file })
-    if (isExported) exports.set(name, { kernel, file })
+    if (isExported) {
+      declare(name, start, 'exported')
+      exports.set(name, { kernel, file })
+    }
     at = close + 1
   }
   if (kernels.length + passes.size === 0)

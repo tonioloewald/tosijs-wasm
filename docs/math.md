@@ -15,7 +15,8 @@ export function sines(xs: Float32Array, out: Float32Array, n: i32): void {
 }
 ```
 
-What you use is compiled into your module, which still imports nothing. What you don't use isn't there.
+What you use is compiled into your module, which still imports nothing. To call one from JavaScript without writing a kernel,
+pass it on: `export { sin } from 'tosijs-wasm/math.kernels'`. What you don't use isn't there.
 [See it draw](https://wasm.tosijs.net/interference/).
 
 | One `f64` | Four singles, an `f32x4` | |

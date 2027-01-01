@@ -8,13 +8,20 @@ import {
   type Open,
 } from '../src/index'
 // @ts-expect-error: its text, which TypeScript doesn't know of
+import LINALG from '../src/linalg.kernels.ts' assert { type: 'text' }
+// @ts-expect-error: the same
 import MATH from '../src/math.kernels.ts' assert { type: 'text' }
+
+const LIBRARY: Record<string, string> = {
+  'tosijs-wasm/linalg.kernels': LINALG,
+  'tosijs-wasm/math.kernels': MATH,
+}
 
 /** An example can import the library. There are no other files here. */
 export const library: Open = (path) => {
-  if (path !== 'tosijs-wasm/math.kernels')
+  if (!Object.hasOwn(LIBRARY, path))
     throw new KernelError(`there is no ${path} in this page`)
-  return { text: MATH, from: path }
+  return { text: LIBRARY[path], from: path }
 }
 
 /**

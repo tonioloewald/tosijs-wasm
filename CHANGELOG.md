@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Linear algebra**: `tosijs-wasm/linalg.kernels` has dot products, distances, matrix products, the best matches in a table, 4 by 4
+  matrices and quaternions. Where there is a lot to do it takes a third to an eighth of the time of the best JavaScript. See
+  [Linear algebra](https://wasm.tosijs.net/linear-algebra/).
 - **A file of kernels can pass on those of another**: `export { dot } from './vectors.kernels'`. That is how to get a module out of a
   library of kernels, without writing any yourself.
 - **Sine, cosine, exp, log and power**: `import { sin, sin4 } from 'tosijs-wasm/math.kernels'`. Each comes for one double, and with

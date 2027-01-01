@@ -30,10 +30,11 @@ buildSync({
 })
 chmodSync(join(ROOT, 'dist/cli.js'), 0o755)
 // for other kernels to import: it is compiled into their modules
-copyFileSync(
-  join(ROOT, 'src/math.kernels.ts'),
-  join(ROOT, 'dist/math.kernels.ts')
-)
+for (const name of ['linalg', 'math'])
+  copyFileSync(
+    join(ROOT, `src/${name}.kernels.ts`),
+    join(ROOT, `dist/${name}.kernels.ts`)
+  )
 for (const name of ['index', 'cli', 'check']) {
   const bytes = readFileSync(join(ROOT, `dist/${name}.js`))
   const size = (n: number) => `${(n / 1000).toFixed(0)} KB`

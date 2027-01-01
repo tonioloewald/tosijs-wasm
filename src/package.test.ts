@@ -35,10 +35,11 @@ it('every entry has its types, under nodenext and for a bundler', async () => {
     )
     expect(await new Response(built.stdout).text()).toBe('')
     // as scripts/build.ts does
-    copyFileSync(
-      join(ROOT, 'src/math.kernels.ts'),
-      join(home, 'dist/math.kernels.ts')
-    )
+    for (const name of ['linalg', 'math'])
+      copyFileSync(
+        join(ROOT, `src/${name}.kernels.ts`),
+        join(home, `dist/${name}.kernels.ts`)
+      )
     writeFileSync(
       join(dir, 'use.ts'),
       `import { readKernels, writeModule, type Kernel } from 'tosijs-wasm'
@@ -99,9 +100,24 @@ export function f(v: Float32Array): f64 {
 export function four(xs: Float32Array, i: i32): f32x4 { return f32x4_load(xs, i * 4) }
 export function area(w: f64, h: f64): f64 { return w * h }`
     )
+    // the library, for JavaScript, without writing a kernel
+    writeFileSync(
+      join(dir, 'passed.kernels.ts'),
+      `export { multiply, topMatches as best } from 'tosijs-wasm/linalg.kernels'`
+    )
     const lines: string[] = []
     run(['.'], dir, (line) => lines.push(line))
-    expect(lines).toEqual(['wrote inside.wasm.ts', 'wrote use.wasm.ts'])
+    expect(lines).toEqual([
+      'wrote inside.wasm.ts',
+      'wrote passed.wasm.ts',
+      'wrote use.wasm.ts',
+    ])
+    const passed = await import(join(dir, 'passed.wasm.ts'))
+    const square = Float32Array.of(1, 2, 3, 4)
+    const out = new Float32Array(4)
+    passed.multiply(square, square, out, 2, 2, 2)
+    expect([...out]).toEqual([7, 10, 15, 22])
+    expect(Object.keys(passed)).toContain('best')
     const module = await import(join(dir, 'use.wasm.ts'))
     expect(module.f(new Float32Array([1, 2, 3, 4]))).toBe(8)
     writeFileSync(
@@ -134,7 +150,7 @@ at('', 1)`
               verbatimModuleSyntax: true,
             },
             files: ['use.ts', 'wrong.ts'].concat(
-              ['use', 'inside'].flatMap((f) => [
+              ['use', 'inside', 'passed'].flatMap((f) => [
                 `${f}.kernels.ts`,
                 `${f}.wasm.ts`,
               ])

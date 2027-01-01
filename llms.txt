@@ -15,6 +15,7 @@
 
 - `tosijs-wasm` (command): writes `x.wasm.ts` beside each `x.kernels.ts`; `--check` for CI; `--watch -- vite` runs a dev server and writes them again whenever they change
 - `tosijs-wasm/kernel`: types only, for a file of kernels: `i32`, `f32`, `f64`, `Checked`, and the global `f32x4_*`, `f64x2_*` and `i32x4_*`
+- `tosijs-wasm/linalg.kernels`: for a kernel to import, or for a file of kernels to pass on to JavaScript: `dot`, `multiply`, `topMatches`, 4 by 4 matrices and quaternions. See [docs/linear-algebra.md](docs/linear-algebra.md)
 - `tosijs-wasm/math.kernels`: for a kernel to import: `sin`, `cos`, `exp`, `log`, `pow` of an `f64`, and `sin4`, `cos4`, `exp4`, `log4`, `pow4` of an `f32x4`. See [docs/math.md](docs/math.md)
 - `tosijs-wasm/check`: `checkKernels`, for a test: runs each `Checked` kernel and the JavaScript it names, and throws where they are too far apart
 - `tosijs-wasm`: `readKernels` (the text of a file of kernels, and a function that opens those it imports), `compileKernels` (kernels to bytes), `writeModule` (kernels to the text of a `.ts` module), `ARRAY_TYPES`, `KernelError`

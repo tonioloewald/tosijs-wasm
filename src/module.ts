@@ -59,28 +59,35 @@ export function writeModule(
   if (kernels.length === 0) throw wrong('there are no kernels')
   if (!Number.isInteger(memory) || memory <= 0 || memory > MOST)
     throw wrong(`memory is a number of bytes from 1 to ${MOST}, not ${memory}`)
-  const names = new Set<string>()
-  const check = (name: string, what: string) => {
+  // those of the file's own kernels, private ones too, and those the module exports
+  const own = new Set<string>()
+  const given = new Set<string>()
+  const check = (name: string, what: string, names: Set<string>) => {
     if (RESERVED.has(name))
       throw wrong(
         `the module written has or uses a \`${name}\` of its own: rename the ${what}`
       )
     if (names.has(name))
-      throw wrong(`two exports are called \`${name}\`: rename the ${what}`)
+      throw wrong(
+        `two ${
+          names === own ? 'kernels' : 'exports'
+        } are called \`${name}\`: rename the ${what}`
+      )
+    names.add(name)
   }
   for (const { name, id, internal, file } of kernels) {
     if (!name || !/^[A-Za-z_][\w$]*$/.test(name))
       throw wrong(`kernel ${id} needs a name to be exported by`)
-    if (internal && file !== undefined) continue // its name is its own file's affair
-    check(name, 'kernel')
-    names.add(name)
+    // the name of another file's kernel is that file's affair
+    if (file === undefined) check(name, 'kernel', own)
+    if (!internal) check(name, 'kernel', given)
   }
   for (const name of Object.keys(constants)) {
     if (!/^[A-Za-z_$][\w$]*$/.test(name))
       throw wrong(`a constant can't be called \`${name}\``)
     if (name.startsWith('$'))
       throw wrong(`\`${name}\`: an exported constant can't start with a $`)
-    check(name, 'constant')
+    check(name, 'constant', given)
     // its value is written into the module, where text would run
     if (typeof constants[name] !== 'number')
       throw wrong(`\`${name}\` is an exported constant, and has to be a number`)

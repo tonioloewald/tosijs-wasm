@@ -247,6 +247,18 @@ function twice(x: f64): f64 { return x + x + x }`,
     expect(kernels.filter((k) => k.body.includes('by(')).length).toBe(1)
   })
 
+  it('under a name that means something else, or the same, in the file itself', async () => {
+    const module = await load({
+      a: `export { twice, N as by } from './b.kernels'
+import { twice, N } from './b.kernels'
+const M = 5
+function by(x: f64): f64 { return twice(x) + N + M }
+export function f(x: f64): f64 { return by(x) }`,
+      b,
+    })
+    expect([module.twice(3), module.by, module.f(3)]).toEqual([6, 2, 13])
+  })
+
   it('but not into its own kernels, and not twice', () => {
     expect(
       whyNot({
@@ -269,6 +281,8 @@ export function f(x: f64): f64 { return twice(x) }`,
       ["export { by } from './b.kernels'", /exports no `by`/],
       ["export { twice } from './b'", /isn't a file of kernels/],
       ['export { f }', /holds functions/],
+      ['export const f = 1', /`f` is declared twice/],
+      ["export { N as f } from './b.kernels'", /`f` is declared twice/],
     ] as const)
       expect(
         whyNot({ a: `\n${line}\nexport function f(): void {}`, b }),
