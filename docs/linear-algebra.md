@@ -25,6 +25,8 @@ const scores = new Float32Array(10)
 topMatches(table, 0, rows, width, query, 0, 10, which, scores) // the ten rows most like the query
 ```
 
+The library is for kernels: app code that imports `tosijs-wasm/linalg.kernels` itself compiles, and fails when it runs.
+
 **From a kernel**, import them. Where there is a lot to do for each thing, this is the way, since a call from JavaScript costs
 some fifty nanoseconds and a call from a kernel one or none:
 
@@ -45,7 +47,7 @@ export function pose(
 }
 ```
 
-[See it at work](https://wasm.tosijs.net/anemone/): a quarter of a million joints, each hung on the one before it.
+[See it at work](https://wasm.tosijs.net/anemone/): up to a quarter of a million joints, each hung on the one before it.
 
 ## What there is
 
@@ -59,23 +61,26 @@ cut out a part of an array, and of one that stays in the kernels' memory you can
 | `addScaled(a, i, by, out, o, n)` | adds `a` times `by` to `out` |
 | `normalizeRows(table, i, rows, width)` | makes each row 1 long |
 | `topMatches(table, i, rows, width, query, j, count, which, scores)` | the rows with the largest dot products, the largest first. Gives how many it found, and fills `which` and `scores` from their start. If the rows and the query are 1 long, that is the cosine |
-| `multiply(a, i, b, j, out, o, rows, n, columns)` | a matrix of `rows` by `n`, times one of `n` by `columns`. Each is row after row. With 1 column it is a matrix times a vector |
+| `multiply(a, i, b, j, out, o, rows, n, columns)` | a matrix of `rows` by `n`, times one of `n` by `columns`. Each is row after row. With 1 column it is a matrix times a vector. **`out` can't be `a` or `b`**: it would be overwritten while it is read |
 
 | 4 by 4 matrices | |
 | --- | --- |
-| `mat4Multiply(a, i, b, j, out, o)` | `a` times `b`: first `b`, then `a` |
-| `mat4Points(m, i, points, j, out, o, n)` | moves points, which are x, y, z after each other |
-| `mat4Invert(a, i, out, o)` | the inverse. Gives the determinant, or 0 where there is no inverse |
-| `mat4Compose(position, rotation, size, out, o)` * | the matrix that sizes, then turns, then moves |
+| `mat4Multiply(a, i, b, j, out, o)` | `a` times `b`: first `b`, then `a`. `out` can be either |
+| `mat4Points(m, i, points, j, out, o, n)` | moves points, which are x, y, z after each other. `out` can be `points`. **Not for a perspective**: it takes the last row for 0, 0, 0, 1 |
+| `mat4Invert(a, i, out, o)` | the inverse. Gives the determinant, or 0 where there is no inverse, and then **it writes nothing** |
+| `mat4Compose(position, rotation, size, out, o)` * | the matrix that sizes, then turns, then moves. The rotation has to be 1 long |
 | `mat4Transform(m, i, v)` * | a matrix times one vector of four |
 
 | Three or four numbers in an `f32x4` | |
 | --- | --- |
 | `load3(xs, i)`, `store3(xs, i, v)` * | x, y and z from an array, and back, with nothing after them touched |
 | `sum4(v)`, `dot3(a, b)`, `cross(a, b)` * | |
-| `quatMultiply(a, b)`, `quatRotate(q, v)` * | rotations as x, y, z, w. `quatMultiply` is first `b`, then `a` |
-| `quatSlerp(a, b, t)` * | from one rotation to another, the short way round |
+| `quatMultiply(a, b)`, `quatRotate(q, v)` * | rotations as x, y, z, w. `quatMultiply` is first `b`, then `a`. For `quatRotate` the rotation has to be 1 long |
+| `quatSlerp(a, b, t)` * | from one rotation to another, the short way round. Both have to be 1 long, and a `t` outside 0 to 1 is taken for the nearer of them |
 | `quatSlerps(a, i, b, j, t, out, o, n)` | the same for arrays of them, and over three times as fast |
+
+**Sizes and starts aren't checked**, since a check in every step would cost more than the step. Past the end of an array these read and
+overwrite what comes after it in the kernels' memory, without an error. They can't reach anything outside that memory.
 
 Those with a * take or give an `f32x4`, which JavaScript has no value for, so only a kernel can call them.
 
@@ -97,6 +102,7 @@ Nanoseconds, in Chrome 159 on an M5 Max. _Kept_ has the arrays in the kernels' m
 | `normalizeRows`, for each row of 384 | 281 | **57** | 119 |
 | `addScaled`, for each number | 0.85 | **0.10** | 0.46 |
 | `multiply`, two of 256 by 256 | 4,300,000 | **740,000** | 800,000 |
+| `multiply`, 4,096 by 64 times 64 by 4 | 300,000 | **70,000** | – |
 | `mat4Multiply` | 15.6 | **2.6** | 9.8 |
 | `mat4Points`, for each point | 1.7 | **0.6** | 2.2 |
 | `mat4Invert` | 11.8 | **8.4** | 17.7 |
@@ -117,8 +123,10 @@ Nanoseconds, in Chrome 159 on an M5 Max. _Kept_ has the arrays in the kernels' m
 
 They calculate in singles, where JavaScript calculates in doubles and then stores a single, so the last digits differ:
 
-- `dot` by up to about a ten-millionth of what the products add up to without their signs, however long the vectors.
-- `distanceSquared` by up to 0.0000002 of itself, and by 0.000001 for a hundred thousand numbers.
+- `dot`, `multiply` and `distanceSquared` add up in singles, so the error grows with the length. Of what the products add up
+  to without their signs, `dot` is off by up to 0.00000012 for 384 numbers, 0.0000007 for 65,536 and 0.000003 for a million.
+  `multiply` by up to 0.000001 for 256 by 256. `distanceSquared` is off by up to 0.0000002 of itself for 384 numbers, and 0.00001 for
+  a million.
 - Matrices and quaternions by up to 0.0000004 of the largest number in the answer. For `mat4Invert` that is so for
   matrices that place something, even 10,000 away. One that is nearly without an inverse loses more, as it does
   in doubles: look at the determinant.
@@ -128,7 +136,7 @@ So **compare with a tolerance**, as with any kernel in singles.
 ## A faster slerp in JavaScript
 
 The usual one calls `Math.acos` and then `Math.sin` three times, and takes 28 ns. The angle is never more than a quarter turn,
-so short polynomials do for both, and this takes 11, as close as singles go:
+so short polynomials do for both, and this takes 9 to 11, as close as singles go:
 
 ```typescript
 /** From rotation `a` to `b`, both 1 long, for a `t` from 0 to 1. */

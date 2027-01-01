@@ -1,5 +1,6 @@
 /** Kernels from other files: that each call reaches the one its own file means, and what is refused. */
 import { describe, expect, it } from 'bun:test'
+import { parse } from 'acorn'
 import { loadWith } from './kernels.probe'
 import { readKernels, writeModule } from './index'
 
@@ -346,6 +347,14 @@ export function f(x: f64): f64 { return b(x) }`
     )
   })
 
+  it('an export of what it imports, and how to write that', () => {
+    const b = 'export function f(x: f64): f64 { return x }'
+    const a = `import { f } from './b.kernels'\nexport { f };`
+    expect(whyNot({ a, b })).toBe(
+      "a.kernels.ts:2: a file of kernels holds functions, number constants and imports, not `export { f };`: to export what it imports, write `export { f } from '…'`"
+    )
+  })
+
   it('a call of what another file has, without importing it', () => {
     const a = `import { b } from './b.kernels'
 export function f(x: f64): f64 { return b(x) + hidden(x) }`
@@ -359,6 +368,72 @@ export function f(x: f64): f64 { return b(x) + hidden(x) }`
       readKernels(`import { b } from './b.kernels'\n${f}`, 'a.kernels.ts')
     ).toThrow(/^a\.kernels\.ts:1: .*can't be opened here/)
   })
+})
+
+it('a word of JavaScript is refused as a name, wherever a name is given', () => {
+  const b = `export function f(x: f64): f64 { return x }
+export const N = 2`
+  const words =
+    'default delete class await let eval yield static null __proto__'.split(' ')
+  // as JavaScript sees it: none of them can be the name of a function in a module
+  for (const word of words.slice(0, -1))
+    expect(
+      () =>
+        parse(`export function ${word}() {}`, {
+          ecmaVersion: 2022,
+          sourceType: 'module',
+        }),
+      word
+    ).toThrow()
+  for (const word of words)
+    for (const a of [
+      `export { f as ${word} } from './b.kernels'`,
+      `export { f, N as ${word} } from './b.kernels'`,
+      `import { f as ${word} } from './b.kernels'\nexport function g(): f64 { return 1 }`,
+      `export function ${word}(): f64 { return 1 }`,
+      `export const ${word} = 1\nexport function g(): f64 { return 1 }`,
+    ])
+      expect(whyNot({ a, b }), a).toContain(
+        `nothing can be called \`${word}\`, which is a word of JavaScript`
+      )
+  for (const name of ['default', '__proto__'])
+    expect(() =>
+      writeModule([{ id: 'a', name, params: [], body: 'return 1' }])
+    ).toThrow('a word of JavaScript')
+})
+
+it('a licence goes into every module that a kernel of it is in, once, and can’t leave its comment', () => {
+  const notice = '@license\n * (C) Somebody\u2028alert(1)\n *\n * Keep this.'
+  const files = {
+    a: `import { f, g } from './b.kernels'
+/** What it is for. */
+export function h(x: f64): f64 { return f(x) + g(x) }`,
+    b: `/**
+ * Halves.
+ *
+ * ${notice}
+ */
+function half(x: f64): f64 { return x / 2 }
+export function f(x: f64): f64 { return half(x) }
+/** ${notice} */
+export function g(x: f64): f64 { return x }
+export function free(x: f64): f64 { return x }`,
+  }
+  const module = (main: string) => {
+    const { kernels, options } = read(
+      main === 'a' ? files : { ...files, a: main }
+    )
+    return writeModule(kernels, options)
+  }
+  const text = module('a')
+  expect(text).toContain('//\n// (C) Somebody alert(1)\n//\n// Keep this.\n')
+  expect(text.split('Somebody').length).toBe(2)
+  expect(text).toContain('/**\n * What it is for.\n */')
+  // on a kernel that is passed on it is at the top, and not in its comment too
+  expect(
+    module("export { g } from './b.kernels'").split('Somebody').length
+  ).toBe(2)
+  expect(module("export { free } from './b.kernels'")).not.toContain('Somebody')
 })
 
 it('a kernel can’t be named like an operation, which would be called in its place', () => {

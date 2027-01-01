@@ -16,7 +16,7 @@
  * far it moves things. Babylon.js has the same numbers, and names a product the other way round: its `a.multiply(b)`
  * is `b` times `a` here.
  */
-import type { f32, i32 } from './kernel.js'
+import type { f32, f64, i32 } from './kernel.js'
 
 // ---------------------------------------------------------------- vectors of any length
 
@@ -123,7 +123,24 @@ export function normalizeRows(
   for (let row = 0; row < rows; row++) {
     const at = i + row * width
     const square = dot(table, at, table, at, width)
-    if (square > 0) scale(table, at, 1 / Math.sqrt(square), width)
+    if (square > 1e-30 && square < 1e38)
+      scale(table, at, 1 / Math.sqrt(square), width)
+    else normalizeFar(table, at, width)
+  }
+}
+
+/** Of numbers whose squares are too large or too small for a single. */
+function normalizeFar(xs: Float32Array, i: i32, n: i32): void {
+  let square = 0.0
+  for (let k = i; k < i + n; k++) {
+    const x: f64 = xs[k]
+    square += x * x
+  }
+  if (!(square > 0)) return
+  const by = 1 / Math.sqrt(square)
+  for (let k = i; k < i + n; k++) {
+    const x: f64 = xs[k]
+    xs[k] = x * by
   }
 }
 
@@ -205,12 +222,34 @@ export function multiply(
         n,
         columns
       )
-  // and what is left over
-  if (wide < columns)
-    for (let r = 0; r < row; r++)
-      restOfRow(a, i + r * n, b, j, out, o + r * columns, n, columns, wide)
-  for (; row < rows; row++)
-    restOfRow(a, i + row * n, b, j, out, o + row * columns, n, columns, 0)
+  // the columns that are left over, up to 4 at a time
+  for (let column = wide; column < columns; column += 4) {
+    const some = Math.min(columns - column, 4)
+    const from = j + column
+    for (let r = 0; r < row; r += 4)
+      fourRows(
+        a,
+        i + r * n,
+        b,
+        from,
+        out,
+        o + r * columns + column,
+        n,
+        columns,
+        some
+      )
+  }
+  // and the rows
+  for (; row < rows; row++) {
+    const at = i + row * n
+    const to = o + row * columns
+    if (columns >= 32) wholeRow(a, at, b, j, out, to, n, columns)
+    else
+      for (let c = 0; c < columns; c += 4) {
+        const some = Math.min(columns - c, 4)
+        someOfRow(a, at, b, j + c, out, to + c, n, columns, some)
+      }
+  }
 }
 
 function block(
@@ -260,8 +299,31 @@ function block(
   f32x4_store(out, to + line * 3 + 16, s1)
 }
 
-/** A row of the product, from one of its columns on. */
-function restOfRow(
+/** The first `some` numbers from number `i` on, and 0. */
+function loadSome(xs: Float32Array, i: i32, some: i32): f32x4 {
+  if (some === 4) return f32x4_load(xs, i * 4)
+  if (some === 3) return load3(xs, i)
+  const v = f32x4_replace_lane(f32x4_splat(0), 0, xs[i])
+  if (some === 1) return v
+  return f32x4_replace_lane(v, 1, xs[i + 1])
+}
+
+/** Puts the first `some` from number `i` on. */
+function storeSome(xs: Float32Array, i: i32, v: f32x4, some: i32): void {
+  if (some === 4) {
+    f32x4_store(xs, i * 4, v)
+    return
+  }
+  xs[i] = f32x4_extract_lane(v, 0)
+  if (some > 1) xs[i + 1] = f32x4_extract_lane(v, 1)
+  if (some > 2) xs[i + 2] = f32x4_extract_lane(v, 2)
+}
+
+/**
+ * `some` columns of four rows, at most 4. Of fewer it loads 4 all the same, with the start of the next row of `b`, which
+ * goes nowhere. Only in the last row is there none, so that one is loaded by itself.
+ */
+function fourRows(
   a: Float32Array,
   i: i32,
   b: Float32Array,
@@ -270,18 +332,72 @@ function restOfRow(
   o: i32,
   n: i32,
   columns: i32,
-  from: i32
+  some: i32
 ): void {
-  for (let c = from; c < columns; c++) out[o + c] = 0
+  let p = f32x4_splat(0)
+  let q = f32x4_splat(0)
+  let r = f32x4_splat(0)
+  let s = f32x4_splat(0)
+  const last = n - 1
+  for (let k = 0; k < last; k++) {
+    const u = f32x4_load(b, (j + k * columns) * 4)
+    p = f32x4_add(p, f32x4_mul(f32x4_splat(a[i + k]), u))
+    q = f32x4_add(q, f32x4_mul(f32x4_splat(a[i + n + k]), u))
+    r = f32x4_add(r, f32x4_mul(f32x4_splat(a[i + n * 2 + k]), u))
+    s = f32x4_add(s, f32x4_mul(f32x4_splat(a[i + n * 3 + k]), u))
+  }
+  if (n > 0) {
+    const u = loadSome(b, j + last * columns, some)
+    p = f32x4_add(p, f32x4_mul(f32x4_splat(a[i + last]), u))
+    q = f32x4_add(q, f32x4_mul(f32x4_splat(a[i + n + last]), u))
+    r = f32x4_add(r, f32x4_mul(f32x4_splat(a[i + n * 2 + last]), u))
+    s = f32x4_add(s, f32x4_mul(f32x4_splat(a[i + n * 3 + last]), u))
+  }
+  storeSome(out, o, p, some)
+  storeSome(out, o + columns, q, some)
+  storeSome(out, o + columns * 2, r, some)
+  storeSome(out, o + columns * 3, s, some)
+}
+
+/** The same of one row. */
+function someOfRow(
+  a: Float32Array,
+  i: i32,
+  b: Float32Array,
+  j: i32,
+  out: Float32Array,
+  o: i32,
+  n: i32,
+  columns: i32,
+  some: i32
+): void {
+  let p = f32x4_splat(0)
+  const last = n - 1
+  for (let k = 0; k < last; k++) {
+    const u = f32x4_load(b, (j + k * columns) * 4)
+    p = f32x4_add(p, f32x4_mul(f32x4_splat(a[i + k]), u))
+  }
+  if (n > 0) {
+    const u = loadSome(b, j + last * columns, some)
+    p = f32x4_add(p, f32x4_mul(f32x4_splat(a[i + last]), u))
+  }
+  storeSome(out, o, p, some)
+}
+
+/** A row of a wide product, which takes the rows of `b` one after another. */
+function wholeRow(
+  a: Float32Array,
+  i: i32,
+  b: Float32Array,
+  j: i32,
+  out: Float32Array,
+  o: i32,
+  n: i32,
+  columns: i32
+): void {
+  for (let c = 0; c < columns; c++) out[o + c] = 0
   for (let k = 0; k < n; k++)
-    addScaled(
-      b,
-      j + k * columns + from,
-      a[i + k],
-      out,
-      o + from,
-      columns - from
-    )
+    addScaled(b, j + k * columns, a[i + k], out, o, columns)
 }
 
 // ---------------------------------------------------------------- three or four numbers

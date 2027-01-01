@@ -96,6 +96,30 @@ export function a(`)
 })
 
 describe('constants (board #6050)', () => {
+  it('the least whole number is what it is written out, in a sum and as an i32', async () => {
+    const least = 'const LEAST = -2147483648'
+    for (const LEAST of ['LEAST', '(-2147483648)']) {
+      const value = (x: string) => valueIn(least, x.replace('LEAST', LEAST))
+      expect(await value('LEAST - 2'), LEAST).toBe(-2147483650)
+      expect(await value('LEAST * 2'), LEAST).toBe(-4294967296)
+      expect(await value('-LEAST'), LEAST).toBe(2147483648)
+      expect(await value('7 | LEAST'), LEAST).toBe(7 | -2147483648)
+      expect(
+        await value('i32x4_extract_lane(i32x4_splat(LEAST), 1)'),
+        LEAST
+      ).toBe(-2147483648)
+      expect(await valueIn(least, LEAST, 'i32')).toBe(-2147483648)
+    }
+    // and one past the other end is no i32, either way
+    for (const big of ['BIG', '2147483648'])
+      await expect(
+        valueIn('const BIG = 2147483648', `7 | ${big}`),
+        big
+      ).rejects.toThrow('needs integer (i32) operands')
+    const typed = 'const LEAST: i32 = -2147483648'
+    expect(await valueIn(typed, 'LEAST & -1')).toBe(-2147483648)
+  })
+
   it('have the value JavaScript gives them, and are exported if they say so', async () => {
     const constants = `export const A = 4 // four
 const B: f32 = 0.1; const C = (A + 2) * -A / 5

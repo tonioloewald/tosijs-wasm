@@ -39,6 +39,8 @@ export interface Kernel {
   calls?: Record<string, string>
   /** What it is for: `writeModule` puts it above the function. */
   comment?: string
+  /** Whose work it is made of, and on what terms, if its comment says so with `@license`. The module says it too. */
+  license?: string
   /** The JavaScript it is checked against, by name, and how far from it an answer may be. */
   checked?: { against: string; within: number }
   /** The line of its file that the body starts on, for messages. */
@@ -1377,7 +1379,9 @@ function isWhole(node: acorn.Expression, ctx: CompileContext): boolean {
       const constant = getConstant(ctx, node.name)
       if (constant)
         return (
-          Number.isInteger(constant.value) && Math.abs(constant.value) < 2 ** 31
+          Number.isInteger(constant.value) &&
+          constant.value >= -(2 ** 31) &&
+          constant.value < 2 ** 31
         )
       const declared = getLocal(ctx, node.name)?.declared
       return declared !== undefined && !ctx.fractional.has(declared)

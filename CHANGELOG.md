@@ -14,10 +14,10 @@ changed, so `--check` fails until you do. What the kernels do is the same.
 - **A file of kernels can pass on those of another**: `export { dot } from './vectors.kernels'`. That is how to get a module out of a
   library of kernels, without writing any yourself.
 - **Sine, cosine, exp, log and power**: `import { sin, sin4 } from 'tosijs-wasm/math.kernels'`. Each comes for one double, and with
-  a 4 for four singles, which are 3 to 8 times faster than `Math`. See
+  a 4 for four singles, which are 2.6 to 9 times faster than `Math`. See
   [Math functions](https://wasm.tosijs.net/math/) for how close they are. `Math.sin` in a kernel is still refused, and the message names these.
-- **`quickSin4`, `quickCos4`, `quickExp4`, `quickLog4` and `quickPow4`**, for pictures, sound and animation: within about a millionth, and up to
-  two and a half times as fast again. The page also has a power and a sine from tables, for JavaScript without a kernel.
+- **`quickSin4`, `quickCos4`, `quickExp4`, `quickLog4` and `quickPow4`**, for pictures, sound and animation: up to two and a half times as fast again, and within
+  0.000003 or less, but for very large and very small powers, which are within 0.00004. The page also has a power and a sine from tables, for JavaScript without a kernel.
 - **`i32x4`: four whole numbers together**, with arithmetic, comparisons, shifts and bits. They turn into singles and back, and
   give the bits of singles and doubles. See [Four at a time, or two](https://wasm.tosijs.net/kernels/#four-at-a-time-or-two).
 - **Kernels that use others, or vectors, are faster.** A small kernel is written in place of the calls to it, and so a helper
@@ -25,8 +25,11 @@ changed, so `--check` fails until you do. What the kernels do is the same.
   a loop over four sines at a time from 0.92 to 0.57 ns a number, in Chrome on an M5 Max.
 - **`f32x4_shuffle`**, and of `i32x4` and `f64x2`: a vector with lanes from any place in two others. And
   `f64x2_promote_low_f32x4` and `f32x4_demote_f64x2_zero`, from singles to doubles and back.
+- **A licence goes with its kernel**: what follows `@license` in its comment is put at the top of every module it is in. Modules with
+  `sin`, `cos`, `exp`, `log` or `pow` have the notice of FDLIBM, whose methods those are.
 - **`f32x4_nearest`** and `f64x2_nearest`: the nearest whole number, and the even one of two as near.
-- **Fixed:** `const LEAST = -2147483648` in a file of kernels was an `f64`. It is an `i32`, as in a kernel.
+- **Fixed:** a kernel or constant called by a word of JavaScript, such as `delete`, gave a module that doesn't parse. It is refused.
+- **Fixed:** a constant of -2147483648 was refused where a whole number is needed. It is taken, as it is when written out.
 
 ## [0.3.0] - 2027-01-01
 

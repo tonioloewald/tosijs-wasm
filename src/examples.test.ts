@@ -217,6 +217,15 @@ it('the power and the sine from tables on the math page are as close as it says'
   }
   const quickPower = fence('quickPower')
   const tableSine = fence('tableSine')
+  // what no single holds is 0 or Infinity, and not NaN
+  for (const x of [0.001, 0.1, 0.3, 0.99, 1, 1.5, 10, 3e38])
+    for (const y of [-1000, -400, -90, 0, 90, 400, 1000]) {
+      const [got, want] = [quickPower(x, y), Math.fround(x) ** y].map(
+        Math.fround
+      )
+      const near = Math.abs(got / want - 1) < 1e-6
+      if (!near) expect(got, `${x} to the power ${y}`).toBe(want)
+    }
   for (let i = 0; i < 50_000; i++) {
     const x = Math.fround(
       [

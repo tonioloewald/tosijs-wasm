@@ -23,7 +23,7 @@ JavaScript.
 
 **See it work hard:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars,
 [colliding galaxies](https://wasm.tosijs.net/galaxies/), [vector search](https://wasm.tosijs.net/vector-search/) and
-[a sea anemone](https://wasm.tosijs.net/anemone/) with a quarter of a million joints. They compile their kernels in the page, and you can edit them.
+[a sea anemone](https://wasm.tosijs.net/anemone/) with up to a quarter of a million joints. They compile their kernels in the page, and you can edit them.
 
 ## What it is for
 
@@ -106,4 +106,5 @@ limits are. Keeping data in the kernels' memory can matter more than the kernel:
 
 ## Licence
 
-Code: Apache-2.0. Documentation: CC0 ([LICENSE-CONTENT](https://github.com/tonioloewald/tosijs-wasm/blob/main/LICENSE-CONTENT)).
+Code: Apache-2.0. The methods of the library's `sin`, `cos`, `exp`, `log` and `pow` are from FDLIBM, by Sun Microsystems: a module with
+one of them carries its notice. Documentation: CC0 ([LICENSE-CONTENT](https://github.com/tonioloewald/tosijs-wasm/blob/main/LICENSE-CONTENT)).

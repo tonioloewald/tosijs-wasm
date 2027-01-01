@@ -63,6 +63,7 @@ export function writeModule(
   const own = new Set<string>()
   const given = new Set<string>()
   const check = (name: string, what: string, names: Set<string>) => {
+    if (isWord(name)) throw wrong(notAName(name))
     if (RESERVED.has(name))
       throw wrong(
         `the module written has or uses a \`${name}\` of its own: rename the ${what}`
@@ -162,6 +163,10 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
 }`
     }
   )
+  // each once, in lines
+  const licenses = [
+    ...new Set(kernels.flatMap(({ license }) => (license ? [license] : []))),
+  ].flatMap((license) => ['', ...license.split('\n')])
   const base64 = btoa(
     Array.from(compiled.bytes, (byte) => String.fromCharCode(byte)).join('')
   )
@@ -180,7 +185,7 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
     packages.length
       ? `// With kernels from: ${packages.map(inLine).join(', ')}\n`
       : ''
-  }
+  }${licenses.map((line) => `// ${inLine(line)}`.trimEnd() + '\n').join('')}
 const $BYTES =
   '${base64}'
 ${arrays || compiled.needsMemory ? memoryOf(bytes) : NO_MEMORY}
@@ -217,6 +222,19 @@ const RESERVED = new Set(
     ARRAY_TYPES.join(' ')
   ).split(' ')
 )
+
+const WORDS = new Set(
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum eval export extends ' +
+    'false finally for function if implements import in instanceof interface let new null package private protected ' +
+    'public return static super switch this throw true try typeof var void while with yield __proto__'
+  ).split(' ')
+)
+
+/** Whether JavaScript has a use of its own for it, so that no function or constant of a module can be called that. */
+export const isWord = (name: string) => WORDS.has(name)
+export const notAName = (name: string) =>
+  `nothing can be called \`${name}\`, which is a word of JavaScript: give it another name`
 
 /** What every module starts with, so that the command only writes over its own. */
 export const WRITTEN = '// Written by tosijs-wasm'

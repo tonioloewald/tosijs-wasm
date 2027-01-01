@@ -118,6 +118,17 @@ describe('vectors of any length', () => {
     }
   })
 
+  it('normalizeRows, of the largest and smallest numbers a single holds', () => {
+    for (const size of [1e-43, 1e-38, 1e-22, 1e-19, 1e18, 1e19, 3e38])
+      for (const width of [1, 4, 21]) {
+        const table = numbers(width, 1).map((x) => (x + 1.1) * 0.4 * size)
+        const long = Math.hypot(...table)
+        const want = table.map((x) => x / long)
+        K.normalizeRows(table, 0, 1, width)
+        near(table, want, 2e-7)
+      }
+  })
+
   it('topMatches finds what sorting them all finds', () => {
     for (const [rows, width, count] of [
       [50, 8, 5],
@@ -167,7 +178,7 @@ describe('vectors of any length', () => {
   it('multiply, for every shape its blocks leave something over of', () => {
     for (const rows of [0, 1, 3, 4, 5, 9])
       for (const n of [0, 1, 2, 7, 20])
-        for (const columns of [1, 2, 7, 8, 9, 16, 21]) {
+        for (const columns of [1, 2, 3, 4, 5, 7, 8, 9, 12, 14, 16, 21, 33]) {
           const [a, b] = [numbers(rows * n), numbers(n * columns)]
           const out = numbers(rows * columns + 6)
           const want = out.slice()

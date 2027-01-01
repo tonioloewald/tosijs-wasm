@@ -423,6 +423,23 @@ describe('of four singles, sooner', () => {
   })
 })
 
+it('a module with a method of FDLIBM has its notice, and no other module', () => {
+  for (const name of names) {
+    const { kernels, options } = read(
+      `import { ${name} } from './math.kernels'\nexport function use(a: Float32Array): f64 {\n` +
+        (/4$/.test(name)
+          ? `  f32x4_store(a, 0, ${name}(f32x4_load(a, 0)${
+              /ow4$/.test(name) ? ', f32x4_load(a, 16)' : ''
+            }))\n  return 0\n}`
+          : `  return ${name}(a[0]${name === 'pow' ? ', 2' : ''})\n}`)
+    )
+    const text = writeModule(kernels, options)
+    expect(text.split('Sun Microsystems, Inc. All').length - 1, name).toBe(
+      /4$/.test(name) ? 0 : 1
+    )
+  }
+})
+
 it('a kernel that says Math.sin is told where to get it', () => {
   const why = (body: string) => {
     try {

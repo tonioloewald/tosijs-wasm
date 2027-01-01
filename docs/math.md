@@ -5,7 +5,7 @@
 WebAssembly has a square root, and no sine. These are written as kernels, so yours can import them:
 
 ```typescript
-import type { f32, i32 } from 'tosijs-wasm/kernel'
+import type { i32 } from 'tosijs-wasm/kernel'
 import { sin4 } from 'tosijs-wasm/math.kernels'
 
 /** The sine of each. `n` is a multiple of 4. */
@@ -19,14 +19,18 @@ What you use is compiled into your module, which still imports nothing. To call 
 pass it on: `export { sin } from 'tosijs-wasm/math.kernels'`. What you don't use isn't there.
 [See it draw](https://wasm.tosijs.net/interference/).
 
-| One `f64` | Four singles, an `f32x4` | Sooner, less close | |
-| --- | --- | --- | --- |
-| `sin(x)`, `cos(x)` | `sin4(v)`, `cos4(v)` | `quickSin4`, `quickCos4` | in radians |
-| `exp(x)` | `exp4(v)` | `quickExp4` | e to the power `x` |
-| `log(x)` | `log4(v)` | `quickLog4` | the natural logarithm |
-| `pow(x, y)` | `pow4(x, y)` | `quickPow4` | `x` to the power `y`. WebAssembly has no `**` either |
+| One `f64` | Four singles, an `f32x4` | |
+| --- | --- | --- |
+| `sin(x)`, `cos(x)` | `sin4(v)`, `cos4(v)` | in radians |
+| `exp(x)` | `exp4(v)` | e to the power `x` |
+| `log(x)` | `log4(v)` | the natural logarithm |
+| `pow(x, y)` | `pow4(x, y)` | `x` to the power `y`. WebAssembly has no `**` either |
 
-What the first two columns make of 0, `-0`, `Infinity` and `NaN` is what `Math` makes of them.
+Each of those with a 4 has **a quick version, which is less close**: `quickSin4`, `quickCos4`, `quickExp4`, `quickLog4` and `quickPow4`.
+
+The library is for kernels: app code that imports `tosijs-wasm/math.kernels` itself compiles, and fails when it runs.
+
+What these make of 0, `-0`, `Infinity` and `NaN` is what `Math` makes of them. The quick ones say below where they differ.
 
 ## How close they are
 
@@ -55,6 +59,9 @@ The best a double can do is half of its last bit. We measured the doubles agains
 and on those nearest to a quarter turn, where a sine goes wrong first. We tried the functions of four singles on every
 single there is, and the two powers on a billion pairs or more.
 
+`sin`, `cos`, `exp`, `log` and `pow` use the methods of FDLIBM, by Sun Microsystems, whose notice has to stay with them. A module that has
+one of them carries it at its top, so leave it there.
+
 So **compare with a tolerance**, as you do with any kernel in singles: `Checked<f64, typeof waveJS, 1e-6>`.
 
 ## How fast they are
@@ -62,13 +69,13 @@ So **compare with a tolerance**, as you do with any kernel in singles: `Checked<
 Nanoseconds for each number, in Chrome 159 on an M5 Max, with the arrays in the kernels' memory. Passing ordinary arrays adds
 about half a nanosecond for the copies.
 
-| | `Math` | The best JavaScript for singles | Four at a time | Quick |
+| | Math | The best JavaScript for singles | Four at a time | Quick |
 | --- | --- | --- | --- | --- |
 | sine | 4.2 | 1.3 | 0.5 | **0.3** |
 | cosine | 4.5 | 1.4 | 0.5 | **0.4** |
 | exp | 3.3 | 1.0 | 0.5 | **0.4** |
 | log | 3.0 | 1.1 | 0.7 | **0.4** |
-| power | 7.1 | 2.1 | 2.7 | **1.1** |
+| power | 7.1 | 2.2 | 2.7 | **1.1** |
 
 **For many powers, use `quickPow4` or the JavaScript below.** `pow4` is slower than that JavaScript, because it does more: it takes any `x`,
 and every answer a single can hold.
@@ -99,7 +106,7 @@ It brings `x` to within a quarter turn of 0, where four terms are enough, and tu
 what it saves is a branch: the usual method chooses between a sine and a cosine, and a processor guesses that wrong half the
 time. Keep `x` below a billion or so. For a cosine, give it `x + Math.PI / 2`.
 
-**A power from tables**, in 2.1 ns instead of 7.1, and right to a single for powers from -1000 to 1000:
+**A power from tables**, in 2.2 ns instead of 7.1, and right to a single for powers from -1000 to 1000:
 
 ```typescript
 const single = new Float32Array(1)
@@ -120,7 +127,8 @@ function quickPower(x: number, y: number): number {
   const t = y * log2 * 256
   const k = Math.floor(t + 0.5)
   const f = (t - k) * (Math.LN2 / 256)
-  return wholes[(k >> 8) + 1023] * parts[k & 255] * (1 + f + (f * f) / 2)
+  const whole = Math.max(0, Math.min(2047, (k >> 8) + 1023))
+  return wholes[whole] * parts[k & 255] * (1 + f + (f * f) / 2)
 }
 ```
 

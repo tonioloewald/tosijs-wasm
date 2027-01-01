@@ -34,7 +34,16 @@ function double(high: i32, low: i32): f64 {
 function first(x: f64): f64 {
   return double(high(x), 0)
 }
-/** `x * 2 ** n`, for an `x` near 1. */
+/**
+ * `x * 2 ** n`, for an `x` near 1.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
 function scaled(x: f64, n: i32): f64 {
   if (n > 1023) return x * 2 * double((n + 1022) << 20, 0)
   if (n < -1021) return x * double((n + 2023) << 20, 0) * 9.332636185032189e-302
@@ -110,7 +119,16 @@ function farTurned(x: f64, more: i32): f64 {
   return sineOf(f64x2_extract_lane(left, 0), f64x2_extract_lane(left, 1), turns)
 }
 
-/** The sine of `x` and so many quarter turns more. */
+/**
+ * The sine of `x` and so many quarter turns more.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
 function turned(x: f64, more: i32): f64 {
   const size = Math.abs(x)
   if (!(size < 1647099)) return farTurned(x, more)
@@ -176,7 +194,16 @@ export function exp(x: f64): f64 {
   return scaled(1 - (part - (r * c) / (2 - c) - from), n)
 }
 
-/** The natural logarithm of `x`, within one of the last bit. */
+/**
+ * The natural logarithm of `x`, within one of the last bit.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
 export function log(x: f64): f64 {
   if (!(x > 0)) return x === 0 ? -Infinity : NaN
   if (x === Infinity) return x

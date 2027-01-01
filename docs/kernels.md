@@ -116,8 +116,9 @@ export function nearestRow(
 - **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
   module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
 - **`MEMORY` is not shared**: a module's room is what its own file says.
-- **To call another file's kernels from JavaScript**, pass them on. A file with this one line gives a module with both:
-  `export { apart, sum as total } from './vectors.kernels'`. Its own kernels can call them too once it imports them as well.
+- **To call another file's kernels from JavaScript**, pass them on. A file with this one line gives a module with it:
+  `export { apart as distance } from './vectors.kernels'`. Its own kernels can call it too once it imports it as well.
+- **A licence goes with its kernel.** What follows `@license` in the comment above a kernel is put at the top of every module it is in.
 - Run `tosijs-wasm` again when a file you import changes. `--check` finds a module that is behind, and `--watch`
   sees to it by itself.
 

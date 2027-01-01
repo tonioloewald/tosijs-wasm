@@ -25,7 +25,7 @@ import {
   type Constant,
   type Kernel,
 } from './compiler.js'
-import { KernelError, type ModuleOptions } from './module.js'
+import { isWord, KernelError, notAName, type ModuleOptions } from './module.js'
 
 /** What `writeModule` takes: `writeModule(file.kernels, file.options)`. */
 export interface KernelFile {
@@ -158,6 +158,7 @@ function readOne(
   const names = { here: new Set<string>(), exported: new Set<string>() }
   const declare = (name: string, at: number, where: keyof typeof names) => {
     if (names[where].has(name)) refuse(at, `\`${name}\` is declared twice`)
+    if (isWord(name)) refuse(at, notAName(name))
     names[where].add(name)
   }
   const notAnOperation = (name: string, at: number) => {
@@ -339,7 +340,13 @@ function readOne(
       const line = text.slice(start).split('\n', 1)[0].trim()
       refuse(
         start,
-        `a file of kernels holds functions, number constants and imports, not \`${line}\``
+        `a file of kernels holds functions, number constants and imports, not \`${line}\`` +
+          (/^export\s*\{[^}]*\}\s*;?$/.test(line)
+            ? `: to export what it imports, write \`${line.replace(
+                /\s*;$/,
+                ''
+              )} from '…'\``
+            : '')
       )
     }
     const [, isExported, name] = head!
@@ -391,6 +398,7 @@ function readOne(
         start,
         `\`${name}\` has \`${vector}\` among its types, which JavaScript has no value for, so nothing can check it: check a kernel that calls it`
       )
+    const comment = commentIn(text.slice(before, start))
     const kernel: Kernel = {
       id: name,
       name,
@@ -400,7 +408,8 @@ function readOne(
       line: text.slice(0, at).split('\n').length,
       internal: !isExported || !!vector,
       forKernels: !!vector,
-      comment: commentIn(text.slice(before, start)),
+      comment: comment?.replace(LICENSE, '').trimEnd() || undefined,
+      license: LICENSE.exec(comment ?? '')?.[1].trim(),
       checked,
     }
     kernels.push(kernel)
@@ -450,6 +459,9 @@ function withoutBangs(
     body = body.slice(0, index) + ' ' + body.slice(index! + 1)
   return body
 }
+
+/** From `@license` on, a comment is for whoever gets the module, whichever file the kernel is from. */
+const LICENSE = /(?:^|\n)\s*@license\b([\s\S]*)/
 
 /** What the last comment before a function says, if it is one for its reader: `/** … *\/`. */
 function commentIn(text: string): string | undefined {
@@ -505,11 +517,6 @@ function valueOf(
       return known ? made(known.value, known.type === 'i32') : no
     }
     case 'UnaryExpression': {
-      // as one number, or -2147483648 would be minus one that is no i32
-      if (node.operator === '-' && node.argument.type === 'Literal') {
-        const { value, raw } = node.argument
-        if (typeof value === 'number') return made(-value, writtenWhole(raw!))
-      }
       const value = of(node.argument)
       if (typeof value === 'string' || node.operator === '+') return value
       return node.operator === '-' ? made(-value.value, value.whole) : no

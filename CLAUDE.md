@@ -91,8 +91,8 @@ Work is tracked on the **Virta board**, project `tosijs-wasm`. Name a card to a 
 ## The site
 
 https://wasm.tosijs.net, built by tosijs-ui from the README, `docs/` and `site.config.ts` into `site/`
-(not `docs/`, which is a source). `bun start` serves it. `.github/workflows/pages.yml` publishes it on a
-release tag, or by hand: `gh workflow run pages.yml`.
+(not `docs/`, which is a source). `bun start` serves it. **Publish it by hand** after a release, from `main`:
+`gh workflow run pages.yml`. GitHub refuses it from a tag.
 
 - A `js` fence in `docs/` **runs** in the page. Use `typescript` for code that is only shown.
 - An example shows its kernel against **the best JavaScript we can write** for the job, with both times.
@@ -101,6 +101,6 @@ release tag, or by hand: `gh workflow run pages.yml`.
   that is never committed.
 - `bunx tosijs-tunnel`, in the background beside `bun start`, puts the dev server at
   https://wasm.edit.dev.tosijs.net so that the owner can answer a checklist from a phone. It is locked:
-  `bunx tosijs-tunnel --link` gives a link.
-- Look at an example at a phone's width too. Its frame is 320 pixels high and cuts off the rest.
+  `bunx tosijs-tunnel --link` gives a link, for five minutes.
+- Look at an example at a phone's width too. Its frame is 320 pixels high.
 - What a person has to judge goes to the owner as a checklist (`bunx tosijs-checklist post`). Wait for it as for CI.

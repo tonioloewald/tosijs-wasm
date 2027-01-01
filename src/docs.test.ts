@@ -31,6 +31,25 @@ it('the logo has its animation, and an image where that can not play', () => {
   expect(page(`demo/static/${image}`)).toContain('<svg')
 })
 
+it('the page on linear algebra says when a function gives a wrong number', () => {
+  const source = page('src/linalg.kernels.ts')
+  const rows = page('docs/linear-algebra.md').match(/^\| `.*$/gm)!
+  const limit = /can't be|(has|have) to be|not for|is 1 long|writes nothing/i
+  const limited = [
+    ...source.matchAll(
+      /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\nexport function (\w+)/g
+    ),
+  ].filter(([, comment]) => limit.test(comment.replace(/\s+\*?\s*/g, ' ')))
+  expect(limited.length).toBeGreaterThan(5)
+  const silent = limited
+    .map(([, , name]) => name)
+    .filter((name) => {
+      const row = rows.find((row) => row.split('|')[1].includes(`${name}(`))
+      return !row || !limit.test(row)
+    })
+  expect(silent).toEqual([])
+})
+
 it('llms.txt names every page', () => {
   const docs = readdirSync(join(import.meta.dir, '../docs'))
   const missing = docs.filter(
