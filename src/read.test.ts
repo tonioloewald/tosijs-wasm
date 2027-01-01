@@ -113,9 +113,9 @@ describe('constants (board #6050)', () => {
     // and one past the other end is no i32, either way
     for (const big of ['BIG', '2147483648'])
       await expect(
-        valueIn('const BIG = 2147483648', `7 | ${big}`),
+        valueIn('const BIG = 2147483648', big, 'i32'),
         big
-      ).rejects.toThrow('needs integer (i32) operands')
+      ).rejects.toThrow('Math.trunc')
     const typed = 'const LEAST: i32 = -2147483648'
     expect(await valueIn(typed, 'LEAST & -1')).toBe(-2147483648)
   })
