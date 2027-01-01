@@ -12,8 +12,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { SOURCE, stale } from './command.js'
+import { stale } from './command.js'
 import { KernelError, writeModule } from './module.js'
+import { opener, SOURCE } from './open.js'
 import { readKernels } from './read.js'
 
 /** The functions of a module of kernels, and no other thing it exports. */
@@ -56,7 +57,11 @@ export function checkKernels<K extends Kernels>({
     throw new KernelError(
       `${path} is not a file of kernels: its name has to end in .kernels.ts`
     )
-  const { kernels, options } = readKernels(readFileSync(path, 'utf8'), path)
+  const { kernels, options } = readKernels(
+    readFileSync(path, 'utf8'),
+    path,
+    opener(process.cwd())
+  )
   const old = stale(path, writeModule(kernels, options))
   if (old) throw new KernelError(old)
 

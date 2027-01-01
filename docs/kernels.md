@@ -32,8 +32,9 @@ function square(x: f64): f64 {
 - **`const` at the top is a number** with a name: numbers, arithmetic, the constants above it, and `Math.PI`
   and its like. It means what the number would mean written out, so `4` is an `i32` and `4.0` an `f64`. Say
   `const X: f32 = 0.1` to choose.
-- **`import type` is the only import.** That line brings the types and the `f32x4_*` operations, for your
+- **`import type { … } from 'tosijs-wasm/kernel'`** brings the types and the `f32x4_*` operations, for your
   editor and `tsc`. It leaves nothing behind when the program runs.
+- **`import { … }` brings kernels and constants from other files of kernels**, and nothing else. See below.
 - **`xs[i]!` is fine**, if your `tsc` asks for it.
 - **`const MEMORY = 1024 * 1024`** is the module's room in bytes. See Memory below.
 
@@ -46,6 +47,92 @@ TypeScript itself. `tsc` has to know `WebAssembly` and `atob`: have `dom` in its
 **Import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
 run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.
 
+## Kernels from other files
+
+A kernel can use the kernels of another file. This is how to share the small ones:
+
+```typescript
+// vectors.kernels.ts
+import type { f32, i32 } from 'tosijs-wasm/kernel'
+
+/** All four, added up. */
+export function sum(v: f32x4): f32 {
+  return (
+    f32x4_extract_lane(v, 0) + f32x4_extract_lane(v, 1) +
+    f32x4_extract_lane(v, 2) + f32x4_extract_lane(v, 3)
+  )
+}
+
+/** How far a row is from a point, squared. `width` is a multiple of 4. */
+export function apart(
+  rows: Float32Array,
+  row: i32,
+  point: Float32Array,
+  width: i32
+): f32 {
+  const start = row * width
+  let all = f32x4_splat(0)
+  for (let i = 0; i < width; i += 4) {
+    const a = f32x4_load(rows, (start + i) * 4)
+    const d = f32x4_sub(a, f32x4_load(point, i * 4))
+    all = f32x4_add(all, f32x4_mul(d, d))
+  }
+  return sum(all)
+}
+```
+
+```typescript
+// search.kernels.ts
+import type { f32, i32 } from 'tosijs-wasm/kernel'
+import { apart } from './vectors.kernels'
+
+/** The row nearest to a point. */
+export function nearestRow(
+  rows: Float32Array,
+  count: i32,
+  point: Float32Array,
+  width: i32
+): i32 {
+  let nearest = 0
+  let least: f32 = Infinity
+  for (let row = 0; row < count; row++) {
+    const far = apart(rows, row, point, width)
+    if (far < least) {
+      least = far
+      nearest = row
+    }
+  }
+  return nearest
+}
+```
+
+- **What it uses is compiled into its own module**, and what that uses, and nothing more. `search.wasm.ts` still imports
+  nothing and has one memory. It exports only what `search.kernels.ts` exports.
+- **Write the path as your project does**: `./vectors.kernels`, or with `.js` or `.ts` after it. `as` gives a kernel
+  another name. Files can't import each other in a circle.
+- **Such a call costs about a nanosecond.** From JavaScript it costs about fifty, so put the loop in the kernel: with a
+  million rows of four numbers that was 1.7 ms instead of 49, in Chrome on an M5 Max. Written out in full it took 0.8.
+- **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
+  module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
+- **`MEMORY` is not shared**: a module's room is what its own file says.
+- Run `tosijs-wasm` again when a file you import changes. `--check` finds a module that is behind, and `--watch`
+  sees to it by itself.
+
+**From a package**, it is `import { apart } from 'some-vectors/vectors.kernels'`. The package ships its `.kernels.ts`, and
+gives `tsc` only the types, so that its source isn't judged by your settings:
+
+```json
+"exports": {
+  "./vectors": "./dist/vectors.wasm.js",
+  "./vectors.kernels": {
+    "types": "./dist/vectors.kernels.d.ts",
+    "default": "./src/vectors.kernels.ts"
+  }
+}
+```
+
+The first is for JavaScript, and the second for kernels. `tsc` writes both files in `dist` if `declaration` is on.
+
 ## The command
 
 `tosijs-wasm [--check | --watch] [file or folder …] [-- command]`
@@ -54,7 +141,7 @@ With no file or folder, it looks through the folder it is run in, but not in `no
 with a dot. It writes a module only when it changed, and never over a file it didn't write. A mistake is
 reported as `file:line`, and it exits with 1.
 
-`--watch` goes on, and writes a module again whenever its kernels change. Give it your dev server and it runs that
+`--watch` goes on, and writes a module again whenever its kernels change, or a file they import. Give it your dev server and it runs that
 too, and ends with it, so there is nothing to remember. In `package.json`, with your own command after the `--`:
 
 ```json
@@ -266,8 +353,8 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 `f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
 what JavaScript gives, to the last bit.
 
-A function without `export` can take and return an `f32x4`, an `f64x2` or a mask (`mask32x4`, `mask64x2`), such as
-one that adds up the four. An exported one can't, because JavaScript has no value for them.
+A kernel can take and return an `f32x4`, an `f64x2` or a mask (`mask32x4`, `mask64x2`), such as one that adds up the
+four. Then only other kernels can call it, because JavaScript has no value for them.
 
 **To list those of the four that are true**, put each in the list and move on only if its bit is 1:
 
@@ -383,3 +470,6 @@ import { readKernels, writeModule } from 'tosijs-wasm'
 const { kernels, options } = readKernels(source, 'nearest.kernels.ts')
 const module = writeModule(kernels, options)
 ```
+
+If the file imports others, give `readKernels` a third argument: a function that takes the path as the import says it
+and the name of the file it is in, and gives `{ text, from }`, where `from` is the one name that file has.

@@ -1,0 +1,237 @@
+/** Kernels from other files: that each call reaches the one its own file means, and what is refused. */
+import { describe, expect, it } from 'bun:test'
+import { loadWith } from './kernels.probe'
+import { readKernels, writeModule } from './index'
+
+/** The kernels of `a.kernels.ts`, with these other files beside it. */
+const read = (files: Record<string, string>, main = 'a') =>
+  readKernels(files[main], `${main}.kernels.ts`, (path) => {
+    const name = path.replace(/^\.\/|\.kernels(\.[jt]s)?$/g, '')
+    return { text: files[name], from: `${name}.kernels.ts` }
+  })
+const load = async (files: Record<string, string>) => {
+  const { kernels, options } = read(files)
+  return loadWith(kernels, options)
+}
+const whyNot = (files: Record<string, string>): string => {
+  try {
+    const { kernels, options } = read(files)
+    writeModule(kernels, options)
+  } catch (e: any) {
+    expect(e.name).toBe('KernelError')
+    return e.message
+  }
+  throw new Error('it was taken')
+}
+
+describe('a call reaches the kernel its own file means', () => {
+  it('though two files have helpers and constants of the same names', async () => {
+    const { f } = await load({
+      a: `import { total } from './b.kernels'
+const SCALE = 2
+function helper(x: f64): f64 { return x * SCALE }
+export function f(x: f64): f64 { return helper(x) * 1000 + total(x) }`,
+      b: `import { total as more } from './c.kernels'
+const SCALE = 3
+function helper(x: f64): f64 { return x * SCALE }
+export function total(x: f64): f64 { return helper(x) * 10 + more(x) }`,
+      c: `const SCALE = 5
+function helper(x: f64): f64 { return x * SCALE }
+export function total(x: f64): f64 { return helper(x) }`,
+    })
+    expect(f(1)).toBe(2035)
+  })
+
+  it('under another name, and with constants, arrays and vectors', async () => {
+    const { f, buffer } = await load({
+      a: `import { scale as times, WIDE as N, HALF } from './b.kernels'
+const TWICE = N * 2
+export function f(xs: Float32Array): f64 {
+  times(xs, HALF)
+  return xs[0] + xs[3] + TWICE
+}`,
+      b: `export const WIDE = 4
+export const HALF: f32 = 0.5
+function by(v: f32x4, x: f32): f32x4 { return f32x4_mul(v, f32x4_splat(x)) }
+export function scale(xs: Float32Array, x: f32): void { f32x4_store(xs, 0, by(f32x4_load(xs, 0), x)) }`,
+    })
+    const xs = new Float32Array([2, 0, 0, 6])
+    expect(f(xs)).toBe(12)
+    // written through the other file's kernel, and so copied back
+    expect([...xs]).toEqual([1, 0, 0, 3])
+    expect([...buffer(Float32Array, 1)]).toEqual([0])
+  })
+
+  it('a whole-number constant stays one, and a double a double', async () => {
+    const { f, g } = await load({
+      a: `import { I, D } from './b.kernels'
+export function f(): f64 { return I * 2000000000 }
+export function g(): f64 { return D * 2000000000 }`,
+      b: `export const I = 5
+export const D = 5.0
+export function x(): void {}`,
+    })
+    const same = await load({
+      a: `const I = 5
+const D = 5.0
+export function f(): f64 { return I * 2000000000 }
+export function g(): f64 { return D * 2000000000 }`,
+    })
+    expect([f(), g()]).toEqual([same.f(), same.g()])
+    // an i32 wraps round, and a double doesn't: otherwise this shows nothing
+    expect(f()).not.toBe(g())
+  })
+})
+
+describe('what is in the module', () => {
+  const b = `export const MEMORY = 65536
+export function used(x: f64): f64 { return helper(x) }
+function helper(x: f64): f64 { return x }
+export function unused(x: f64): f64 { return x + 1 }`
+  it('is what is used, and only its own file’s exports can be called', async () => {
+    const files = {
+      a: `import { used } from './b.kernels'
+export function f(x: f64): f64 { return used(x) }`,
+      b,
+    }
+    const { kernels, options } = read(files)
+    expect(kernels.map((k) => [k.name, k.file])).toEqual([
+      ['f', undefined],
+      ['used', 'b.kernels.ts'],
+      ['helper', 'b.kernels.ts'],
+    ])
+    expect(Object.keys(await load(files)).sort()).toEqual(['f', 'ready'])
+    // the room is the file's own to say
+    expect(options.memory).toBeUndefined()
+  })
+
+  it('has one of each, however many files lead to it', () => {
+    const { kernels } = read({
+      a: `import { b } from './b.kernels'
+import { c } from './c.kernels.js'
+import { d } from './d.kernels.ts'
+export function f(x: f64): f64 { return b(x) + c(x) + d(x) }`,
+      b: `import { d } from './d.kernels'
+export function b(x: f64): f64 { return d(x) }`,
+      c: `import { d } from './d.kernels'
+export function c(x: f64): f64 { return d(x) }`,
+      d: 'export function d(x: f64): f64 { return x }',
+    })
+    expect(kernels.map((k) => k.name).sort()).toEqual(['b', 'c', 'd', 'f'])
+  })
+
+  it('leaves out an exported kernel that only a kernel can call, and says so', async () => {
+    const files = {
+      a: `export function half(v: f32x4): f32x4 { return f32x4_mul(v, f32x4_splat(0.5)) }
+export function f(x: f64): f32 { return f32x4_extract_lane(half(f32x4_splat(x)), 0) }`,
+    }
+    const module = await load(files)
+    expect(Object.keys(module).sort()).toEqual(['f', 'ready'])
+    expect(module.f(3)).toBe(1.5)
+    const { kernels, options } = read(files)
+    expect(writeModule(kernels, options)).toMatch(
+      /only for other kernels: half/
+    )
+  })
+
+  it('a kernel that is checked in its own file isn’t checked again', () => {
+    const { kernels } = read({
+      a: `import { b } from './b.kernels'
+export function f(x: f64): f64 { return b(x) }`,
+      b: `import type { bPlain } from './b-plain'
+export function b(x: f64): Checked<f64, typeof bPlain, 0> { return x }`,
+    })
+    expect(kernels.map((k) => k.checked)).toEqual([undefined, undefined])
+  })
+})
+
+describe('what is refused, and where', () => {
+  const b = `export function b(x: f64): f64 { return x }
+function hidden(x: f64): f64 { return x }
+const ALSO = 1`
+  const f = 'export function f(x: f64): f64 { return x }'
+  it('an import of anything but kernels by name', () => {
+    for (const [line, why] of [
+      ["import { b } from './b'", /`\.\/b` isn't a file of kernels/],
+      ["import { b } from './b.wasm'", /`\.\/b\.kernels`/],
+      ["import { b } from 'b/index.js'", /isn't a file of kernels/],
+      ["import * as b from './b.kernels'", /by name/],
+      ["import b from './b.kernels'", /by name/],
+      ["import './b.kernels'", /by name/],
+      ["import { type b } from './b.kernels'", /import type/],
+      ["import { b.c } from './b.kernels'", /`b\.c`/],
+      ["import { c } from './b.kernels'", /b\.kernels\.ts exports no `c`/],
+      ["import { hidden } from './b.kernels'", /exports no `hidden`/],
+      ["import { ALSO } from './b.kernels'", /exports no `ALSO`/],
+      ["import { toString } from './b.kernels'", /exports no `toString`/],
+      ["import { b as f } from './b.kernels'", /`f` is declared twice/],
+      ["import { b, b } from './b.kernels'", /`b` is declared twice/],
+      ["import { b as f32x4_abs } from './b.kernels'", /an operation/],
+      ["export { b } from './b.kernels'", /holds functions/],
+    ] as const) {
+      const said = whyNot({ a: `\n${line}\n${f}`, b })
+      expect(said, line).toMatch(why)
+      // `f` is the second of its name, one line down
+      expect(said, line).toMatch(/^a\.kernels\.ts:[23]: /)
+    }
+  })
+
+  it('files that import each other, and itself', () => {
+    const one = (name: string, from: string) =>
+      `import { ${from} } from './${from}.kernels'
+export function ${name}(x: f64): f64 { return ${from}(x) }`
+    expect(
+      whyNot({ a: one('a', 'b'), b: one('b', 'c'), c: one('c', 'b') })
+    ).toBe(
+      'c.kernels.ts:1: these files import each other: b.kernels.ts → c.kernels.ts → b.kernels.ts'
+    )
+    expect(whyNot({ a: one('f', 'a') })).toMatch(/import each other/)
+  })
+
+  it('a mistake in the other file, in that file and on its line', () => {
+    const a = `import { b } from './b.kernels'
+export function f(x: f64): f64 { return b(x) }`
+    expect(
+      whyNot({ a, b: '\n\nexport function b(x: f64): f64 { return y }' })
+    ).toBe('b.kernels.ts:3: `b`: Unknown identifier: y')
+    expect(whyNot({ a, b: '\nlet x = 1' })).toMatch(/^b\.kernels\.ts:2: /)
+    // and a wrong call of it, where the call is
+    expect(whyNot({ a: a.replace('b(x)', 'b(x, x)'), b })).toMatch(
+      /^a\.kernels\.ts:2: `f`: .*expects 1/
+    )
+  })
+
+  it('a call of what another file has, without importing it', () => {
+    const a = `import { b } from './b.kernels'
+export function f(x: f64): f64 { return b(x) + hidden(x) }`
+    expect(
+      whyNot({ a, b: b.replace('return x }\nf', 'return hidden(x) }\nf') })
+    ).toMatch(/^a\.kernels\.ts:2: `f`: there is no kernel `hidden`/)
+  })
+
+  it('an import where nothing can open it', () => {
+    expect(() =>
+      readKernels(`import { b } from './b.kernels'\n${f}`, 'a.kernels.ts')
+    ).toThrow(/^a\.kernels\.ts:1: .*can't be opened here/)
+  })
+})
+
+it('a kernel can’t be named like an operation, which would be called in its place', () => {
+  const a = (name: string) => `function ${name}(v: f32x4): f32x4 { return v }
+export function f(x: f64): f32 { return f32x4_extract_lane(${name}(f32x4_splat(x)), 0) }`
+  for (const name of ['f32x4_abs', 'f64x2_mine', 'v128_load'])
+    expect(whyNot({ a: a(name) })).toMatch(
+      new RegExp(`^a\\.kernels\\.ts:1: \`${name}\` .*an operation`)
+    )
+  expect(() =>
+    writeModule([
+      {
+        id: 'f',
+        name: 'f32x4_abs',
+        params: ['x: f64'],
+        returnType: 'f64',
+        body: 'return x',
+      },
+    ])
+  ).toThrow(/an operation/)
+})

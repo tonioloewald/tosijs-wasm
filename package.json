@@ -74,6 +74,7 @@
     "securityEntries": [
       "src/module.ts",
       "src/read.ts",
+      "src/open.ts",
       "src/cli.ts",
       "src/check.ts"
     ]

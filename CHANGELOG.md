@@ -2,6 +2,17 @@
 
 # Changelog
 
+## [Unreleased]
+
+- **A kernel can use kernels from another file, or from a package**: `import { apart } from './vectors.kernels'`. What it uses
+  is compiled into its own module, which still imports nothing. So kernels can be shared, and a library of them is worth
+  writing: such a call costs about a nanosecond, and one from JavaScript about fifty. See
+  [Kernels from other files](https://wasm.tosijs.net/kernels/).
+- **An exported kernel can take and return vectors**, for the kernels of other files. Its module leaves it out, and says so,
+  because JavaScript has no value for a vector.
+- **BREAKING:** a kernel named like an operation, such as `f32x4_abs`, is refused. A call of it used the built-in operation
+  instead, and so could give a wrong number. Give it another name.
+
 ## [0.2.1] - 2026-12-31
 
 Run `tosijs-wasm` again after you upgrade: the modules it writes have changed, so `--check` fails until you do. Kernels

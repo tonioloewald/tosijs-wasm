@@ -4,7 +4,7 @@
 
 - [README](README.md): what it is for, what works today
 - [docs/getting-started.md](docs/getting-started.md): two kernels, each beside its JavaScript, and how to put one in a project
-- [docs/kernels.md](docs/kernels.md): how to write a file of kernels, the command, what a kernel may contain, what its numbers mean, the module that is written, its memory, the limits
+- [docs/kernels.md](docs/kernels.md): how to write a file of kernels, how to share them between files and packages, the command, what a kernel may contain, what its numbers mean, the module that is written, its memory, the limits
 - [docs/examples.md](docs/examples.md): the examples that run on the site
 - [docs/making-it-faster.md](docs/making-it-faster.md): how to go about making a function faster: the method, then the JavaScript, then a kernel, and how to measure it
 - [docs/worked-examples.md](docs/worked-examples.md): four functions from where they started to where they finished, two of them without a kernel in the end
@@ -16,4 +16,4 @@
 - `tosijs-wasm` (command): writes `x.wasm.ts` beside each `x.kernels.ts`; `--check` for CI; `--watch -- vite` runs a dev server and writes them again whenever they change
 - `tosijs-wasm/kernel`: types only, for a file of kernels: `i32`, `f32`, `f64`, `Checked`, and the global `f32x4_*` and `f64x2_*`
 - `tosijs-wasm/check`: `checkKernels`, for a test: runs each `Checked` kernel and the JavaScript it names, and throws where they are too far apart
-- `tosijs-wasm`: `readKernels` (the text of a file of kernels), `compileKernels` (kernels to bytes), `writeModule` (kernels to the text of a `.ts` module), `ARRAY_TYPES`, `KernelError`
+- `tosijs-wasm`: `readKernels` (the text of a file of kernels, and a function that opens those it imports), `compileKernels` (kernels to bytes), `writeModule` (kernels to the text of a `.ts` module), `ARRAY_TYPES`, `KernelError`

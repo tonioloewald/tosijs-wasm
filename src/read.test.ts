@@ -187,9 +187,6 @@ describe('what is refused, and where', () => {
       'f()',
     ])
       expect(whyNot(f + line), line).toStartWith('src/a.kernels.ts:2: ')
-    expect(whyNot(f + "import { a } from './a'")).toMatch(
-      /:2: only `import type`/
-    )
     expect(whyNot(f + "import { type a } from './a'")).toMatch(/import type/)
     expect(whyNot('// nothing')).toMatch(/no kernel in this file/)
     expect(whyNot('function f(): void {}')).toMatch(/no kernel is exported/)

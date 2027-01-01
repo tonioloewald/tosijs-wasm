@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { run } from './command'
 
 const ROOT = join(import.meta.dir, '..')
 const tsc = (cwd: string, ...args: string[]) =>
@@ -45,6 +46,52 @@ export const x: Checked<f64, () => number, 1> = f32x4_extract_lane(f32x4_splat(1
 export type K = Kernel
 `
     )
+    // A package of kernels, as docs/kernels.md says to make one. Its source wouldn't pass the settings below.
+    const vectors = join(dir, 'node_modules/vectors')
+    mkdirSync(join(vectors, 'src'), { recursive: true })
+    writeFileSync(
+      join(vectors, 'src/v.kernels.ts'),
+      `import type { f32, i32 } from 'tosijs-wasm/kernel'
+export function at(v: Float32Array, i: i32): f32 { return v[i] }
+export function twice(v: f32x4): f32x4 { const unused = 1; return f32x4_add(v, v) }`
+    )
+    writeFileSync(
+      join(vectors, 'package.json'),
+      JSON.stringify({
+        name: 'vectors',
+        type: 'module',
+        exports: {
+          './v.kernels': {
+            types: './dist/v.kernels.d.ts',
+            default: './src/v.kernels.ts',
+          },
+        },
+      })
+    )
+    const theirs = tsc(
+      vectors,
+      ...['src/v.kernels.ts', '--outDir', 'dist', '--declaration'],
+      ...['--target', 'es2022', '--module', 'nodenext']
+    )
+    expect(await new Response(theirs.stdout).text()).toBe('')
+    writeFileSync(
+      join(dir, 'use.kernels.ts'),
+      `import type { f64 } from 'tosijs-wasm/kernel'
+import { at, twice } from 'vectors/v.kernels'
+export function f(v: Float32Array): f64 {
+  return at(v, 1) + f32x4_extract_lane(twice(f32x4_load(v, 0)), 2)
+}`
+    )
+    const lines: string[] = []
+    expect(run(['use.kernels.ts'], dir, (line) => lines.push(line))).toBe(0)
+    const module = await import(join(dir, 'use.wasm.ts'))
+    expect(module.f(new Float32Array([1, 2, 3, 4]))).toBe(8)
+    writeFileSync(
+      join(dir, 'wrong.ts'),
+      `import { at } from 'vectors/v.kernels'
+// @ts-expect-error: text, so its type was found
+at('', 1)`
+    )
     const said = await Promise.all(
       [
         ['nodenext', 'nodenext'],
@@ -63,8 +110,12 @@ export type K = Kernel
               typeRoots: [join(ROOT, 'node_modules/@types')],
               // the default, and the one that says when a type isn't found
               skipLibCheck: false,
+              noUncheckedIndexedAccess: true,
+              noUnusedLocals: true,
+              isolatedModules: true,
+              verbatimModuleSyntax: true,
             },
-            files: ['use.ts'],
+            files: ['use.ts', 'use.kernels.ts', 'use.wasm.ts', 'wrong.ts'],
           })
         )
         return new Response(tsc(dir, '-p', config).stdout).text()

@@ -176,6 +176,35 @@ it('the test shown in docs/kernels.md passes, and fails where it should', async 
   }
 })
 
+it('the two files shown in docs/kernels.md, one of which imports the other', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tosijs-wasm-docs-'))
+  try {
+    for (const [, name, text] of page('docs/kernels.md').matchAll(
+      /```typescript\n\/\/ (\w+\.kernels\.ts)\n([\s\S]*?)```/g
+    ))
+      writeFileSync(join(dir, name), text)
+    const said: string[] = []
+    expect(run([], dir, (line) => said.push(line))).toBe(0)
+    expect(said).toEqual(['wrote search.wasm.ts', 'wrote vectors.wasm.ts'])
+    const { nearestRow, ...others } = await import(join(dir, 'search.wasm.ts'))
+    const rows = Float32Array.from({ length: 80 }, (_, i) => (i * 37) % 23)
+    for (let row = 0; row < 10; row++)
+      expect(
+        nearestRow(
+          rows,
+          10,
+          rows.slice(row * 8, row * 8 + 8).map((x) => x + 0.25),
+          8
+        )
+      ).toBe(row)
+    expect(Object.keys(others).sort()).toEqual(['buffer', 'ready', 'space'])
+    const vectors = readFileSync(join(dir, 'vectors.wasm.ts'), 'utf8')
+    expect(vectors).toContain('only for other kernels: sum')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('the loop by fours shown in docs/kernels.md is right for any length', async () => {
   const source = [
     ...page('docs/kernels.md').matchAll(/```typescript\n([\s\S]*?)```/g),

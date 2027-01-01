@@ -1424,11 +1424,11 @@ export function count(xs: Float32Array, x: f32): i32 { return f32x4_any_true(und
     }
     const one = 'export function g(x: f64): f64 { return x }\n'
     expect(await why('export function f(v: f32x4): void {}')).toMatch(
-      /`v` is `f32x4`.*without `export`/
+      /only other kernels can call `f`.*a vector/
     )
     expect(
       await why('export function f(x: f32): f32x4 { return f32x4_splat(x) }')
-    ).toMatch(/f32x4.*without `export`/)
+    ).toMatch(/only other kernels can call `f`/)
     expect(
       await why(
         one +

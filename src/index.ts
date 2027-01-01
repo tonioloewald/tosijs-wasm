@@ -10,4 +10,4 @@ export type {
 export { writeModule, KernelError } from './module.js'
 export type { ModuleOptions } from './module.js'
 export { readKernels } from './read.js'
-export type { KernelFile } from './read.js'
+export type { KernelFile, Open } from './read.js'

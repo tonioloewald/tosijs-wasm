@@ -8,7 +8,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { KernelError, WRITTEN, writeModule } from './module.js'
+import { compileAll, KernelError, WRITTEN, writeModule } from './module.js'
+import { opener, SOURCE } from './open.js'
 import { readKernels } from './read.js'
 
 const HELP = `tosijs-wasm [--check | --watch] [file or folder …] [-- command]
@@ -18,17 +19,19 @@ module that imports nothing. Commit it. With no file or folder it looks in this 
 are in it but node_modules and those that start with a dot.
 
   --check   writes nothing, and fails if a module is missing or not up to date: for CI
-  --watch   goes on, and writes a module again when its kernels change. With a command after --, it runs
-            that too, and ends with it: tosijs-wasm --watch -- vite
+  --watch   goes on, and writes a module again when its kernels change, or a file they import. With a
+            command after --, it runs that too, and ends with it: tosijs-wasm --watch -- vite
 `
 
-export const SOURCE = /\.kernels\.ts$/
-
-/** Runs it and gives the exit code: 0, or 1 if a file is wrong, or 2 if it was asked wrongly. */
+/**
+ * Runs it and gives the exit code: 0, or 1 if a file is wrong, or 2 if it was asked wrongly. `opening` is told each
+ * file that one of them imports, before it is read.
+ */
 export function run(
   args: string[],
   cwd: string,
-  say: (line: string) => void
+  say: (line: string) => void,
+  opening?: (file: string) => void
 ): number {
   if (args.includes('--help') || args.includes('-h')) {
     say(HELP)
@@ -59,9 +62,25 @@ export function run(
     const to = from.replace(SOURCE, '.wasm.ts')
     const target = file.replace(SOURCE, '.wasm.ts')
     try {
-      const { kernels, options } = readKernels(readFileSync(file, 'utf8'), from)
-      const text = writeModule(kernels, options)
+      const { kernels, options } = readKernels(
+        readFileSync(file, 'utf8'),
+        from,
+        opener(cwd, opening)
+      )
       const was = moduleAt(target)
+      if (
+        kernels.every((k) => k.internal) &&
+        kernels.some((k) => k.forKernels)
+      ) {
+        compileAll(kernels, from)
+        if (was?.startsWith(WRITTEN))
+          throw new KernelError(
+            `${to} is there, and ${from} is only for other kernels now: delete it`
+          )
+        say(`${from} is only for other kernels, so it gets no module`)
+        continue
+      }
+      const text = writeModule(kernels, options)
       if (was === text) say(`${to} is up to date`)
       else if (was !== undefined && !was.startsWith(WRITTEN))
         throw new KernelError(

@@ -11,7 +11,12 @@
  *   the compiler knows
  */
 
-import { compileKernels, ARRAY_TYPES, type Kernel } from './compiler.js'
+import {
+  compileKernels,
+  ARRAY_TYPES,
+  type Kernel,
+  type ModuleResult,
+} from './compiler.js'
 
 /** Thrown when a kernel does not compile. The message names each one, and why. */
 export class KernelError extends Error {
@@ -54,9 +59,10 @@ export function writeModule(
     if (names.has(name))
       throw wrong(`two exports are called \`${name}\`: rename the ${what}`)
   }
-  for (const { name, id } of kernels) {
+  for (const { name, id, internal, file } of kernels) {
     if (!name || !/^[A-Za-z_][\w$]*$/.test(name))
       throw wrong(`kernel ${id} needs a name to be exported by`)
+    if (internal && file !== undefined) continue // its name is its own file's affair
     check(name, 'kernel')
     names.add(name)
   }
@@ -70,19 +76,16 @@ export function writeModule(
     if (typeof constants[name] !== 'number')
       throw wrong(`\`${name}\` is an exported constant, and has to be a number`)
   }
-  if (kernels.every((k) => k.internal)) throw wrong('no kernel is exported')
-  const compiled = compileKernels(kernels)
-  const failed = compiled.results.flatMap((r, i) =>
-    r.success
-      ? []
-      : from === undefined
-      ? [`\`${kernels[i].name}\` did not compile: ${r.error}`]
-      : r.problems!.map(
-          ({ message, line = kernels[i].line }) =>
-            `${from}:${line}: \`${kernels[i].name}\`: ${message}`
-        )
+  const others = kernels.flatMap((k) =>
+    k.forKernels && k.file === undefined ? [k.name] : []
   )
-  if (failed.length > 0) throw new KernelError([...new Set(failed)].join('\n'))
+  if (kernels.every((k) => k.internal))
+    throw wrong(
+      others.length
+        ? `only other kernels can call \`${others[0]}\`, since JavaScript has no value for a vector, and nothing else is exported`
+        : 'no kernel is exported'
+    )
+  const compiled = compileAll(kernels, from)
 
   let arrays = false
   let wholes = false
@@ -155,7 +158,11 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
       return `export const ${name}: number = ${text}\n`
     })
     .join('')
-  return `${head(from)}
+  return `${head(from)}${
+    others.length
+      ? `// Exported only for other kernels: ${others.join(', ')}\n`
+      : ''
+  }
 const $BYTES =
   '${base64}'
 ${arrays ? memoryOf(bytes) : NO_MEMORY}
@@ -163,6 +170,24 @@ ${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
 ${numbers}${exported.join('\n\n')}
 `
+}
+
+/** The kernels, compiled, or a `KernelError` that says all that is wrong with them, and where. */
+export function compileAll(kernels: Kernel[], from?: string): ModuleResult {
+  const compiled = compileKernels(kernels)
+  const failed = compiled.results.flatMap((r, i) => {
+    const { name, line: first, file = from } = kernels[i]
+    return r.success
+      ? []
+      : file === undefined
+      ? [`\`${name}\` did not compile: ${r.error}`]
+      : r.problems!.map(
+          ({ message, line = first }) =>
+            `${file}:${line}: \`${name}\`: ${message}`
+        )
+  })
+  if (failed.length > 0) throw new KernelError([...new Set(failed)].join('\n'))
+  return compiled
 }
 
 /** The names a module exports, and the globals it uses. Its other names start with a $. */

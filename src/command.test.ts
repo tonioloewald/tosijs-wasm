@@ -48,6 +48,106 @@ it('writes a module beside each file of kernels, and only when it changed', asyn
   })
 })
 
+const imports = (from: string, by = 2) =>
+  `import { twice } from '${from}'
+export function f(x: f64): f64 { return twice(x) + ${by} }`
+
+it('a kernel uses kernels from another file, however the project writes the path', async () => {
+  put('lib/b.kernels.ts', twice())
+  for (const [i, from] of [
+    './lib/b.kernels',
+    './lib/b.kernels.ts',
+    './lib/b.kernels.js',
+  ].entries()) {
+    put(`a${i}.kernels.ts`, imports(from))
+    expect(command(`a${i}.kernels.ts`).said).toBe(`wrote a${i}.wasm.ts`)
+    const module = await import(join(dir, `a${i}.wasm.ts`))
+    expect(module.f(20)).toBe(42)
+    expect(Object.keys(module).sort()).toEqual(['f', 'ready'])
+    expect(readFileSync(join(dir, `a${i}.wasm.ts`), 'utf8')).not.toMatch(
+      /^import/m
+    )
+  }
+  // what it uses has changed, so it is old
+  put('lib/b.kernels.ts', twice(3))
+  expect(command('--check', 'a0.kernels.ts').said).toBe(
+    'a0.wasm.ts is not up to date: run tosijs-wasm'
+  )
+  // a mistake is told where it is
+  put('lib/b.kernels.ts', `\n${twice().replace('x *', 'y *')}`)
+  expect(command('a0.kernels.ts').said).toStartWith(
+    `${join('lib', 'b.kernels.ts')}:2: \`twice\`: `
+  )
+  put('a0.kernels.ts', `\n${imports('./c.kernels')}`)
+  expect(command('a0.kernels.ts').said).toBe(
+    'a0.kernels.ts:2: there is no c.kernels.ts'
+  )
+})
+
+it('and from a package, as its `exports` say', async () => {
+  const pack = (json: object) =>
+    put('node_modules/vectors/package.json', JSON.stringify(json))
+  put('node_modules/vectors/src/v.kernels.ts', imports('./deep/b.kernels'))
+  put('node_modules/vectors/src/deep/b.kernels.ts', twice(10))
+  put('node_modules/vectors/src/v.kernels.js', '')
+  put(
+    'src/a.kernels.ts',
+    `import { f as tens } from 'vectors/v.kernels'
+export function f(x: f64): f64 { return tens(x) }`
+  )
+  const file = './src/v.kernels'
+  const exports = (to: string) => ({
+    name: 'vectors',
+    exports: { './v.kernels': { types: './v.d.ts', default: to } },
+  })
+  pack(exports(`${file}.ts`))
+  expect(command('src').said).toBe(`wrote ${join('src', 'a.wasm.ts')}`)
+  expect((await import(join(dir, 'src/a.wasm.ts'))).f(4)).toBe(42)
+
+  // one that gives JavaScript, one that isn't there
+  put(
+    'b/a.kernels.ts',
+    imports('other/v.kernels').replace('twice', 'f as twice')
+  )
+  put(
+    'node_modules/other/package.json',
+    '{"name":"other","exports":{"./v.kernels":"./v.kernels.js"}}'
+  )
+  put('node_modules/other/v.kernels.js', '')
+  expect(command('b').said).toMatch(/a\.kernels\.ts:1: .*v\.kernels\.js/)
+  put('b/a.kernels.ts', imports('nowhere/v.kernels'))
+  expect(command('b').said).toMatch(
+    /a\.kernels\.ts:1: there is no `nowhere\/v\.kernels`.*installed/
+  )
+})
+
+it('a file whose kernels only other kernels can call is checked, and gets no module', () => {
+  const half = (v: string) =>
+    `export function half(v: f32x4): f32x4 { return f32x4_mul(${v}, f32x4_splat(0.5)) }`
+  put('lanes.kernels.ts', half('v'))
+  put(
+    'a.kernels.ts',
+    `import { half } from './lanes.kernels'
+export function f(x: f64): f32 { return f32x4_extract_lane(half(f32x4_splat(x)), 0) }`
+  )
+  expect(command()).toEqual({
+    code: 0,
+    said: 'wrote a.wasm.ts\nlanes.kernels.ts is only for other kernels, so it gets no module',
+  })
+  expect(existsSync(join(dir, 'lanes.wasm.ts'))).toBe(false)
+  expect(command('--check').code).toBe(0)
+  put('lanes.kernels.ts', half('w'))
+  expect(command('lanes.kernels.ts').said).toStartWith('lanes.kernels.ts:1: ')
+  // one that was written before is out of date
+  put('lanes.kernels.ts', twice())
+  command('lanes.kernels.ts')
+  put('lanes.kernels.ts', half('v'))
+  expect(command('lanes.kernels.ts')).toEqual({
+    code: 1,
+    said: 'lanes.wasm.ts is there, and lanes.kernels.ts is only for other kernels now: delete it',
+  })
+})
+
 it('--check writes nothing, and fails on what is missing or old', () => {
   put('a.kernels.ts', twice())
   expect(command('--check')).toEqual({

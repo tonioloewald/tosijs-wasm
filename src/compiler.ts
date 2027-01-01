@@ -29,6 +29,12 @@ export interface Kernel {
   constants?: Record<string, Constant>
   /** Only other kernels call it: `writeModule` doesn't export it. */
   internal?: boolean
+  /** It is exported, and only for the kernels of other files: it takes or gives a vector. */
+  forKernels?: boolean
+  /** The file it is from, if that isn't the module's. Then only a kernel that says so in `calls` can call it. */
+  file?: string
+  /** The kernels it can call, by what it calls them, as their `id`s. All of the module's by `name` if it isn't said. */
+  calls?: Record<string, string>
   /** What it is for: `writeModule` puts it above the function. */
   comment?: string
   /** The JavaScript it is checked against, by name, and how far from it an answer may be. */
@@ -2676,7 +2682,7 @@ function compileCall(
   // Handle SIMD intrinsics: f32x4_xxx(...), v128_load(...)
   if (node.callee.type === 'Identifier') {
     const calleeName = (node.callee as acorn.Identifier).name
-    if (/^(f32x4|f64x2|v128)_/.test(calleeName)) {
+    if (OPERATION.test(calleeName)) {
       return compileSIMDCall(
         calleeName,
         node.arguments as acorn.Expression[],
@@ -2714,7 +2720,7 @@ function compileCall(
   ctx.errors.push(
     node.callee.type === 'Identifier'
       ? `there is no kernel \`${calleeText}\` here, and nothing else can be called: a kernel can call the ` +
-          'others of its file, `Math` and the `f32x4_*` and `f64x2_*` operations'
+          'others of its file, those it imports, `Math` and the `f32x4_*` and `f64x2_*` operations'
       : `Unsupported function call: ${calleeText}`
   )
   return [Op.f64_const, ...encodeF64(0)]
@@ -3060,6 +3066,21 @@ const typeOfName = (name: string): WasmValueType | undefined =>
 const ONLY_INSIDE =
   'which JavaScript has no value for: only a function without `export` can take or return one'
 
+/** The vector a kernel with these types takes or gives, which JavaScript has no value for; or nothing. */
+export const vectorIn = (params: string[], returnType?: string) =>
+  [...params.map((p) => p.split(':')[1]?.trim()), returnType].find(
+    (type) => type !== undefined && Object.hasOwn(VECTORS, type)
+  )
+
+/** What starts like this is called as an operation, whatever else has its name. */
+const OPERATION = /^(f32x4|f64x2|v128)_/
+
+/** Why a kernel can't be called `name`, if it can't. */
+export const takenForOperation = (name: string): string | undefined =>
+  OPERATION.test(name)
+    ? `\`${name}\` would be taken for an operation: a kernel's name can't start with \`f32x4_\`, \`f64x2_\` or \`v128_\``
+    : undefined
+
 /** The typed arrays a kernel may take. */
 export const ARRAY_TYPES = [
   'Float32Array',
@@ -3392,7 +3413,10 @@ function compileToFunction(
     (given.line ?? 1) + text.slice(0, at).split('\n').length - 1
   try {
     const refused =
-      kernel.params.map((p) => whyNotAType(p, kernel.internal)).find(Boolean) ??
+      ((kernel.name && takenForOperation(kernel.name)) ||
+        kernel.params
+          .map((p) => whyNotAType(p, kernel.internal))
+          .find(Boolean)) ??
       (kernel.returnType === undefined ||
       ['i32', 'f32', 'f64'].includes(kernel.returnType) ||
       (kernel.internal && Object.hasOwn(VECTORS, kernel.returnType))
@@ -3686,6 +3710,7 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
   // signature (returns 0 for value-returning, no-op for void). Callers
   // never observe failed indices being skipped or renumbered.
   const moduleFunctions = new Map<string, ModuleFunctionSig>()
+  const byId = new Map<string, ModuleFunctionSig>()
   const preSignatures: Omit<ModuleFunctionSig, 'index'>[] = []
   for (let i = 0; i < kernels.length; i++) {
     const b = kernels[i]
@@ -3697,9 +3722,9 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
         ? (type as ReturnType | undefined)
         : 'f64'
     preSignatures.push({ params, returns })
-    if (b.name) {
-      moduleFunctions.set(b.name, { index: i, params, returns })
-    }
+    const signature = { index: i, params, returns }
+    byId.set(b.id, signature)
+    if (b.name && b.file === undefined) moduleFunctions.set(b.name, signature)
   }
 
   // Pass 2: compile each kernel with the full map in scope. Failed
@@ -3711,7 +3736,15 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
 
   for (let i = 0; i < kernels.length; i++) {
     const kernel = kernels[i]
-    const r = compileToFunction(kernel, moduleFunctions)
+    const callable = kernel.calls
+      ? new Map(
+          Object.entries(kernel.calls).flatMap(([name, id]) => {
+            const to = byId.get(id)
+            return to ? [[name, to]] : []
+          })
+        )
+      : moduleFunctions
+    const r = compileToFunction(kernel, callable)
     warnings.push(...r.warnings)
     if (!r.success || !r.fn) {
       // Emit a stub so the function index stays valid (callers' encoded

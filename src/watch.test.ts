@@ -48,6 +48,31 @@ async function until(what: () => boolean, why: string) {
   throw new Error(`never happened: ${why}`)
 }
 
+it('writes a module again when a file it imports changes, appears or moves on', async () => {
+  // not among the files it looks for, as in a package
+  mkdirSync(join(dir, '.lib'))
+  const user = (from: string) => `import { times } from './.lib/${from}.kernels'
+export function f(x: f64): f64 { return times(x) }`
+  put('a.kernels.ts', user('b'))
+  const one = start('--watch')
+  await until(() => one.said.includes('there is no'), 'it is missing')
+  put('.lib/b.kernels.ts', times(2))
+  await until(() => module() !== '', 'it is there')
+  const first = module()
+  put('.lib/b.kernels.ts', times(3.5))
+  await until(() => module() !== first, 'it changed')
+  const second = module()
+  put('.lib/c.kernels.ts', times(4.25))
+  put('a.kernels.ts', user('c'))
+  await until(() => module() !== second, 'another is imported')
+  const third = module()
+  put('.lib/c.kernels.ts', times(5.125))
+  await until(() => module() !== third, 'that one changed')
+  // each once: what is wrong isn't told at every look
+  expect(one.said.split('there is no').length).toBe(2)
+  expect(one.said.split('wrote a.wasm.ts').length).toBe(5)
+}, 30_000)
+
 it('writes a module again when its kernels change, and one for a new file', async () => {
   put('a.kernels.ts', times(2))
   const one = start('--watch')

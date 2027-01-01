@@ -8,6 +8,9 @@
  *
  *     export function sum(xs: Float64Array, n: i32): f64 { … }
  *
+ * It can import kernels and constants from other such files. Those it uses are compiled into its own module, which
+ * so still imports nothing.
+ *
  * It holds nothing else, and what else it holds is refused: it would be missing from the module without a
  * word. TypeScript isn't needed to read it. The types that can stand here are few, and the bodies are
  * JavaScript once `let n: i32` (the compiler's work) and `xs[i]!` are seen to.
@@ -16,6 +19,8 @@ import * as acorn from 'acorn'
 import {
   EVERYWHERE,
   NUMBER_TYPES,
+  takenForOperation,
+  vectorIn,
   writtenWhole,
   type Constant,
   type Kernel,
@@ -28,8 +33,85 @@ export interface KernelFile {
   options: ModuleOptions
 }
 
-/** The kernels of a file. `from` is its path, for messages and for the module's first line. */
-export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
+/**
+ * Opens a file that another one imports: `path` is as the import says it, `./vectors.kernels`, and `importer` is the
+ * file it is in. Gives its text, and the one name it has for messages and for what it imports itself.
+ * Throws a `KernelError` if there is none.
+ */
+export type Open = (
+  path: string,
+  importer: string
+) => { text: string; from: string }
+
+/**
+ * The kernels of a file, and of the files it imports those that it uses. `from` is its path, for messages and for
+ * the module's first line. Without `open` it can't import any.
+ */
+export function readKernels(
+  text: string,
+  from = 'kernels.ts',
+  open?: Open
+): KernelFile {
+  const file = readOne(text, from, open, new Map(), [from])
+  const { kernels, options } = file
+  if (file.reach.size === kernels.length) return { kernels, options }
+
+  // Two files may have kernels of the same name, so each kernel says which ones its calls mean.
+  const queue = kernels.map((kernel) => ({ kernel, file }))
+  const met = new Set(kernels)
+  const idOf = (to: Reached) =>
+    to.file === file ? to.kernel.id : `${to.file.from}#${to.kernel.id}`
+  const linked: Kernel[] = []
+  for (const one of queue) {
+    const { kernel } = one
+    const calls: [string, string][] = []
+    for (const word of new Set(onlyCode(kernel.body).match(/[\w$]+/g))) {
+      const to = one.file.reach.get(word)
+      if (!to) continue
+      calls.push([word, idOf(to)])
+      if (met.has(to.kernel)) continue
+      met.add(to.kernel)
+      queue.push(to)
+    }
+    linked.push({
+      ...kernel,
+      id: idOf(one),
+      calls: Object.fromEntries(calls),
+      // its own file exports it, describes it and checks it
+      ...(one.file !== file && {
+        file: one.file.from,
+        internal: true,
+        forKernels: undefined,
+        comment: undefined,
+        checked: undefined,
+      }),
+    })
+  }
+  return { kernels: linked, options }
+}
+
+/** A kernel, and the file it is in. */
+interface Reached {
+  kernel: Kernel
+  file: OneFile
+}
+
+interface OneFile extends KernelFile {
+  from: string
+  /** The kernels it can call, its own and those it imports, by what they are called in it. */
+  reach: Map<string, Reached>
+  /** What another file can import. */
+  exports: Map<string, Kernel | Constant>
+}
+
+/** One file, and through it those it imports. `trail` is the files that led here, this one last. */
+function readOne(
+  text: string,
+  from: string,
+  open: Open | undefined,
+  known: Map<string, OneFile>,
+  trail: string[]
+): OneFile {
   const code = onlyCode(text)
   const refuse = (at: number, why: string): never => {
     const line = text.slice(0, at).split('\n').length
@@ -38,10 +120,78 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
   const constants = new Map<string, Constant>()
   const exported: Record<string, number> = {}
   const kernels: Kernel[] = []
+  const options: ModuleOptions = { from, constants: exported }
+  const reach: OneFile['reach'] = new Map()
+  const exports: OneFile['exports'] = new Map()
+  const file: OneFile = { from, kernels, options, reach, exports }
   const names = new Set<string>()
   const declare = (name: string, at: number) => {
     if (names.has(name)) refuse(at, `\`${name}\` is declared twice`)
     names.add(name)
+  }
+  const declareKernel = (name: string, at: number, to: Reached) => {
+    declare(name, at)
+    const why = takenForOperation(name)
+    if (why) refuse(at, why)
+    reach.set(name, to)
+  }
+  /** What `import { … } from 'path'` brings. */
+  const bring = (start: number, what: string, path: string) => {
+    if (!/\.kernels(\.[jt]s)?$/.test(path))
+      refuse(
+        start,
+        `\`${path}\` isn't a file of kernels, and a kernel can use nothing else from another file` +
+          (/\.wasm(\.[jt]s)?$/.test(path)
+            ? `: write \`${path.replace(/\.wasm(\.[jt]s)?$/, '.kernels$1')}\``
+            : ', but for its types, with `import type`')
+      )
+    const list = /^\s*\{([^}]*)\}\s*from\s*$/.exec(what)?.[1]
+    if (list === undefined)
+      refuse(start, `import kernels by name: \`import { dot } from '${path}'\``)
+    if (!open)
+      refuse(
+        start,
+        `\`${path}\` can't be opened here: \`readKernels\` needs a function that does`
+      )
+    let other!: ReturnType<Open>
+    try {
+      other = open!(path, from)
+    } catch (e) {
+      if (!(e instanceof KernelError)) throw e
+      refuse(start, e.message)
+    }
+    if (trail.includes(other.from))
+      refuse(
+        start,
+        `these files import each other: ${[
+          ...trail.slice(trail.indexOf(other.from)),
+          other.from,
+        ].join(' → ')}`
+      )
+    let theirs = known.get(other.from)
+    if (!theirs) {
+      theirs = readOne(other.text, other.from, open, known, [
+        ...trail,
+        other.from,
+      ])
+      known.set(other.from, theirs)
+    }
+    for (const one of list!.split(',').map((s) => s.trim())) {
+      if (!one) continue // after the last comma
+      if (/^type\s+(?!as\b)/.test(one))
+        refuse(start, `\`${one}\`: types have an \`import type\` of their own`)
+      const said = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(
+        one
+      )
+      if (!said) refuse(start, `\`${one}\` can't be imported`)
+      const [, name, mine = name] = said!
+      const thing = theirs.exports.get(name)
+      if (!thing) refuse(start, `${other.from} exports no \`${name}\``)
+      if ('value' in thing!) {
+        declare(mine, start)
+        constants.set(mine, thing)
+      } else declareKernel(mine, start, { kernel: thing!, file: theirs })
+    }
   }
 
   let at = 0
@@ -68,11 +218,12 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
     if (at === code.length) break
     const start = at
     if (take(/import\s+type\b[^'";]*(['"])\s*\1/)) continue
-    if (take(/import\b/))
-      refuse(
-        start,
-        'only `import type` can be in a file of kernels: a kernel can use nothing from another file'
-      )
+    const brought = take(/import\b([^'"`;(]*)(['"])([^'"\n]*)\2/)
+    if (brought) {
+      const end = at - 1
+      bring(start, brought[1], text.slice(end - brought[3].length, end))
+      continue
+    }
 
     const constant = take(/(export\s+)?const\s+([A-Za-z_$][\w$]*)\s*/)
     if (constant) {
@@ -117,7 +268,10 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
         )
       const number = type === 'f32' ? Math.fround(known.value) : known.value
       constants.set(name, { type, value: number })
-      if (isExported) exported[name] = number
+      if (isExported) {
+        exported[name] = number
+        exports.set(name, { type, value: number })
+      }
       continue
     }
 
@@ -126,11 +280,10 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
       const line = text.slice(start).split('\n', 1)[0].trim()
       refuse(
         start,
-        `a file of kernels holds functions, number constants and \`import type\`, not \`${line}\``
+        `a file of kernels holds functions, number constants and imports, not \`${line}\``
       )
     }
     const [, isExported, name] = head!
-    declare(name, start)
     const end = closing('(', ')')
     const params = code
       .slice(at + 1, end)
@@ -172,26 +325,36 @@ export function readKernels(text: string, from = 'kernels.ts'): KernelFile {
       checked = { against: said![2], within }
     }
     const close = closing('{', '}')
-    kernels.push({
+    const returnType = type === 'void' ? undefined : type
+    const vector = isExported && vectorIn(params, returnType)
+    if (vector && checked)
+      refuse(
+        start,
+        `\`${name}\` has \`${vector}\` among its types, which JavaScript has no value for, so nothing can check it: check a kernel that calls it`
+      )
+    const kernel: Kernel = {
       id: name,
       name,
       params,
-      returnType: type === 'void' ? undefined : type,
+      returnType,
       body: withoutBangs(text, code, at + 1, close),
       line: text.slice(0, at).split('\n').length,
-      internal: !isExported,
+      internal: !isExported || !!vector,
+      forKernels: !!vector,
       comment: commentIn(text.slice(before, start)),
       checked,
-    })
+    }
+    kernels.push(kernel)
+    declareKernel(name, start, { kernel, file })
+    if (isExported) exports.set(name, kernel)
     at = close + 1
   }
   if (kernels.length === 0) refuse(0, 'there is no kernel in this file')
   // Where a constant is declared doesn't matter to a function.
   const all = Object.fromEntries(constants)
   for (const kernel of kernels) kernel.constants = all
-  const options: ModuleOptions = { from, constants: exported }
   if (constants.has('MEMORY')) options.memory = constants.get('MEMORY')!.value
-  return { kernels, options }
+  return file
 }
 
 /**
