@@ -85,9 +85,7 @@ export function writeModule(
     if (typeof constants[name] !== 'number')
       throw wrong(`\`${name}\` is an exported constant, and has to be a number`)
   }
-  const others = kernels.flatMap((k) =>
-    k.forKernels && k.file === undefined ? [k.name] : []
-  )
+  const others = kernels.flatMap((k) => (k.forKernels ? [k.name] : []))
   if (kernels.every((k) => k.internal))
     throw wrong(
       others.length

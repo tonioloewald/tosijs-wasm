@@ -9,7 +9,7 @@
  *     export function sum(xs: Float64Array, n: i32): f64 { … }
  *
  * It can import kernels and constants from other such files. Those it uses are compiled into its own module, which
- * so still imports nothing.
+ * so still imports nothing. With `export { dot } from './vectors.kernels'` it exports them as well.
  *
  * It holds nothing else, and what else it holds is refused: it would be missing from the module without a
  * word. TypeScript isn't needed to read it. The types that can stand here are few, and the bodies are
@@ -59,11 +59,15 @@ export function readKernels(
     if (packages.size) options.packages = [...packages].sort()
     return { kernels: all, options }
   }
-  if (file.reach.size === kernels.length) return done(kernels)
+  if (file.reach.size === kernels.length && !file.passes.size)
+    return done(kernels)
 
   // Two files may have kernels of the same name, so each kernel says which ones its calls mean.
-  const queue = kernels.map((kernel) => ({ kernel, file }))
-  const met = new Set(kernels)
+  const queue = [
+    ...kernels.map((kernel) => ({ kernel, file })),
+    ...file.passes.keys(),
+  ]
+  const met = new Set(queue.map((one) => one.kernel))
   const idOf = (to: Reached) =>
     to.file === file ? to.kernel.id : `${to.file.from}#${to.kernel.id}`
   const linked: Kernel[] = []
@@ -82,18 +86,21 @@ export function readKernels(
       met.add(to.kernel)
       queue.push(to)
     }
+    const passedAs = file.passes.get(one)
     linked.push({
       ...kernel,
       id: idOf(one),
       calls: Object.fromEntries(calls),
-      // its own file exports it, describes it and checks it
-      ...(one.file !== file && {
-        file: one.file.from,
-        internal: true,
-        forKernels: undefined,
-        comment: undefined,
-        checked: undefined,
-      }),
+      // its own file checks it
+      ...(one.file !== file && { file: one.file.from, checked: undefined }),
+      // and exports and describes it, unless this one does too
+      ...(one.file !== file &&
+        passedAs === undefined && {
+          internal: true,
+          forKernels: undefined,
+          comment: undefined,
+        }),
+      ...(passedAs !== undefined && { name: passedAs }),
     })
   }
   return done(linked)
@@ -110,7 +117,9 @@ interface OneFile extends KernelFile {
   /** The kernels it can call, its own and those it imports, by what they are called in it. */
   reach: Map<string, Reached>
   /** What another file can import. */
-  exports: Map<string, Kernel | Constant>
+  exports: Map<string, Reached | Constant>
+  /** The kernels of other files that it exports itself, and as what: `export { dot } from './vectors.kernels'`. */
+  passes: Map<Reached, string>
   /** What it imports that isn't a file beside it. */
   packages: Set<string>
 }
@@ -135,20 +144,33 @@ function readOne(
   const reach: OneFile['reach'] = new Map()
   const exports: OneFile['exports'] = new Map()
   const packages = new Set<string>()
-  const file: OneFile = { from, kernels, options, reach, exports, packages }
+  const passes: OneFile['passes'] = new Map()
+  const file: OneFile = {
+    from,
+    kernels,
+    options,
+    reach,
+    exports,
+    packages,
+    passes,
+  }
   const names = new Set<string>()
   const declare = (name: string, at: number) => {
     if (names.has(name)) refuse(at, `\`${name}\` is declared twice`)
     names.add(name)
   }
-  const declareKernel = (name: string, at: number, to: Reached) => {
+  const declareKernel = (name: string, at: number) => {
     declare(name, at)
     const why = takenForOperation(name)
     if (why) refuse(at, why)
-    reach.set(name, to)
   }
-  /** What `import { … } from 'path'` brings. */
-  const bring = (start: number, what: string, path: string) => {
+  /** What `import { … } from 'path'` brings, or `export { … } from 'path'` passes on. */
+  const bring = (
+    start: number,
+    how: 'import' | 'export',
+    what: string,
+    path: string
+  ) => {
     if (!/\.kernels(\.[jt]s)?$/.test(path))
       refuse(
         start,
@@ -159,7 +181,7 @@ function readOne(
       )
     const list = /^\s*\{([^}]*)\}\s*from\s*$/.exec(what)?.[1]
     if (list === undefined)
-      refuse(start, `import kernels by name: \`import { dot } from '${path}'\``)
+      refuse(start, `${how} kernels by name: \`${how} { dot } from '${path}'\``)
     if (!open)
       refuse(
         start,
@@ -196,14 +218,29 @@ function readOne(
       const said = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(
         one
       )
-      if (!said) refuse(start, `\`${one}\` can't be imported`)
+      if (!said) refuse(start, `\`${one}\` can't be ${how}ed`)
       const [, name, mine = name] = said!
       const thing = theirs.exports.get(name)
       if (!thing) refuse(start, `${other.from} exports no \`${name}\``)
       if ('value' in thing!) {
         declare(mine, start)
-        constants.set(mine, thing)
-      } else declareKernel(mine, start, { kernel: thing!, file: theirs })
+        if (how === 'import') constants.set(mine, thing)
+        else {
+          exported[mine] = thing.value
+          exports.set(mine, thing)
+        }
+        continue
+      }
+      declareKernel(mine, start)
+      if (how === 'import') {
+        reach.set(mine, thing!)
+        continue
+      }
+      for (const [{ kernel }, already] of passes)
+        if (kernel === thing!.kernel)
+          refuse(start, `\`${name}\` is exported already, as \`${already}\``)
+      passes.set(thing!, mine)
+      exports.set(mine, thing!)
     }
   }
 
@@ -231,10 +268,18 @@ function readOne(
     if (at === code.length) break
     const start = at
     if (take(/import\s+type\b[^'";]*(['"])\s*\1/)) continue
-    const brought = take(/import\b([^'"`;(]*)(['"])([^'"\n]*)\2/)
+    const brought = take(
+      /(import|export(?=\s*[{*]))\b([^'"`;(]*)(['"])([^'"\n]*)\3/
+    )
     if (brought) {
+      const [, how, what, , path] = brought
       const end = at - 1
-      bring(start, brought[1], text.slice(end - brought[3].length, end))
+      bring(
+        start,
+        how as 'import' | 'export',
+        what,
+        text.slice(end - path.length, end)
+      )
       continue
     }
 
@@ -358,11 +403,13 @@ function readOne(
       checked,
     }
     kernels.push(kernel)
-    declareKernel(name, start, { kernel, file })
-    if (isExported) exports.set(name, kernel)
+    declareKernel(name, start)
+    reach.set(name, { kernel, file })
+    if (isExported) exports.set(name, { kernel, file })
     at = close + 1
   }
-  if (kernels.length === 0) refuse(0, 'there is no kernel in this file')
+  if (kernels.length + passes.size === 0)
+    refuse(0, 'there is no kernel in this file')
   // Where a constant is declared doesn't matter to a function.
   const all = Object.fromEntries(constants)
   for (const kernel of kernels) kernel.constants = all

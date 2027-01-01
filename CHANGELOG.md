@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **A file of kernels can pass on those of another**: `export { dot } from './vectors.kernels'`. That is how to get a module out of a
+  library of kernels, without writing any yourself.
 - **Sine, cosine, exp, log and power**: `import { sin, sin4 } from 'tosijs-wasm/math.kernels'`. Each comes for one double, and with
   a 4 for four singles, which are 3 to 9 times faster than `Math`. See
   [Math functions](https://wasm.tosijs.net/math/) for how close they are. `Math.sin` in a kernel is still refused, and the message names these.

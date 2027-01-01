@@ -210,6 +210,73 @@ export function b(x: f64): Checked<f64, typeof bPlain, 0> { return x }`,
   })
 })
 
+describe('a file passes on what another has', () => {
+  const b = `/** Twice it. */
+export function twice(x: f64): f64 { return by(x) }
+function by(x: f64): f64 { return x * N }
+export const N = 2
+export function both(v: f32x4): f32x4 { return f32x4_mul(v, f32x4_splat(N)) }`
+  it('and its module exports them', async () => {
+    const files = {
+      a: "export { twice, N as TWO, both } from './b.kernels'",
+      b,
+    }
+    const module = await load(files)
+    expect(Object.keys(module).sort()).toEqual(['TWO', 'ready', 'twice'])
+    expect([module.twice(21), module.TWO]).toEqual([42, 2])
+    const { kernels, options } = read(files)
+    expect(writeModule(kernels, options)).toMatch(
+      /Twice it\.\s+\*\/\nexport function twice\(x: number\): number/
+    )
+  })
+
+  it('under another name, also through a second file, and beside its own', async () => {
+    const files = {
+      a: `export { double } from './c.kernels'
+import { double as d, both, TWO } from './c.kernels'
+export function f(x: f64): f64 { return d(x) * 10 + twice(x) + TWO + f32x4_extract_lane(both(f32x4_splat(1)), 0) }
+function twice(x: f64): f64 { return x + x + x }`,
+      c: "export { twice as double, both, N as TWO } from './b.kernels'",
+      b,
+    }
+    const module = await load(files)
+    expect(Object.keys(module).sort()).toEqual(['double', 'f', 'ready'])
+    expect([module.double(3), module.f(1)]).toEqual([6, 27])
+    // one of it, though it is exported and called
+    const { kernels } = read(files)
+    expect(kernels.filter((k) => k.body.includes('by(')).length).toBe(1)
+  })
+
+  it('but not into its own kernels, and not twice', () => {
+    expect(
+      whyNot({
+        a: `export { twice } from './b.kernels'
+export function f(x: f64): f64 { return twice(x) }`,
+        b,
+      })
+    ).toMatch(/^a\.kernels\.ts:2: `f`: .*`twice`/)
+    for (const [line, why] of [
+      [
+        "export { twice, twice } from './b.kernels'",
+        /`twice` is declared twice/,
+      ],
+      [
+        "export { twice, twice as again } from './b.kernels'",
+        /`twice` is exported already/,
+      ],
+      ["export { twice as f } from './b.kernels'", /`f` is declared twice/],
+      ["export * from './b.kernels'", /by name/],
+      ["export { by } from './b.kernels'", /exports no `by`/],
+      ["export { twice } from './b'", /isn't a file of kernels/],
+      ['export { f }', /holds functions/],
+    ] as const)
+      expect(
+        whyNot({ a: `\n${line}\nexport function f(): void {}`, b }),
+        line
+      ).toMatch(why)
+  })
+})
+
 describe('what is refused, and where', () => {
   const b = `export function b(x: f64): f64 { return x }
 function hidden(x: f64): f64 { return x }
@@ -232,7 +299,6 @@ const ALSO = 1`
       ["import { b as f } from './b.kernels'", /`f` is declared twice/],
       ["import { b, b } from './b.kernels'", /`b` is declared twice/],
       ["import { b as f32x4_abs } from './b.kernels'", /an operation/],
-      ["export { b } from './b.kernels'", /holds functions/],
     ] as const) {
       const said = whyNot({ a: `\n${line}\n${f}`, b })
       expect(said, line).toMatch(why)
