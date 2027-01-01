@@ -326,6 +326,10 @@ it('a kernel that says Math.sin is told where to get it', () => {
   expect(why('const s = Math.exp(f32x4_load(v, 0)); return 1')).toContain(
     'import { exp4 }'
   )
+  for (const power of ['return x ** 3', 'x **= 3; return x'])
+    expect(why(power)).toMatch(
+      /has no `\*\*=?`, .*`import { pow } from 'tosijs-wasm\/math.kernels'`, and `pow\(…\)`/
+    )
   expect(why('return Math.tan(x)')).toMatch(/WebAssembly has no `Math\.tan`/)
   expect(why('return Math.sine(x)')).toMatch(/there is no `Math\.sine`/)
 })

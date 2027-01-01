@@ -13,6 +13,7 @@ import { run } from './command'
 import { compileKernels, NOT_IN_PLACE, type Kernel } from './compiler'
 import { writeModule, type ModuleOptions } from './module'
 import { readKernels } from './read'
+import { library } from '../demo/load'
 
 const closing = (text: string, from: number, open: string, close: string) => {
   for (let i = from, depth = 1; i < text.length; i++) {
@@ -24,7 +25,7 @@ const closing = (text: string, from: number, open: string, close: string) => {
 
 /** A file of kernels, as the command compiles it: its module, loaded. */
 export const loadFile = (text: string, more?: ModuleOptions): Promise<any> => {
-  const { kernels, options } = readKernels(text)
+  const { kernels, options } = readKernels(text, undefined, library)
   return loadWith(kernels, { ...options, ...more })
 }
 

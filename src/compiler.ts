@@ -2003,7 +2003,11 @@ function operate(
 ): number[] {
   const ops = OPERATORS[operator]
   if (!ops) {
-    ctx.errors.push(`Unsupported operator: ${operator}`)
+    ctx.errors.push(
+      operator === '**'
+        ? inLibrary('**', 'pow', [leftType, rightType])
+        : `Unsupported operator: ${operator}`
+    )
     return []
   }
   const vector = [leftType, rightType].find(isVector)
@@ -2173,7 +2177,7 @@ function assignmentCode(
   const what = `\`${name}\``
   const { right } = node
   const plain = node.operator === '='
-  const operator = plain ? '=' : arithmeticOf(node.operator, ctx)
+  const operator = plain ? '=' : arithmeticOf(node.operator, type, ctx)
   if (!operator) return []
   const whole =
     isWhole(right, ctx) &&
@@ -2222,11 +2226,16 @@ function assignmentCode(
 /** `+` for `+=`, and so on. */
 function arithmeticOf(
   assignment: string,
+  type: WasmValueType,
   ctx: CompileContext
 ): string | undefined {
   const operator = assignment.slice(0, -1)
   if (['+', '-', '*', '/', ...WHOLE_ONLY].includes(operator)) return operator
-  ctx.errors.push(`Unsupported compound assignment: ${assignment}`)
+  ctx.errors.push(
+    operator === '**'
+      ? inLibrary('**=', 'pow', [type])
+      : `Unsupported compound assignment: ${assignment}`
+  )
   return undefined
 }
 
@@ -2394,7 +2403,7 @@ function compileArrayStore(
   const start = [...address]
   let had: number[] | undefined
   if (assignment !== '=') {
-    const operator = arithmeticOf(assignment, ctx)
+    const operator = arithmeticOf(assignment, type, ctx)
     if (!operator) return []
     const at = ownLocal(ctx, 'i32')
     start.push(Op.local_tee, ...at)
@@ -2805,6 +2814,15 @@ function changes(node: any): boolean {
 /** What src/math.kernels.ts has. */
 const IN_LIBRARY = ['sin', 'cos', 'exp', 'log', 'pow']
 
+/** Where to find what WebAssembly lacks. */
+function inLibrary(what: string, method: string, types: WasmValueType[]) {
+  const name = types.includes('f32x4') ? `${method}4` : method
+  return (
+    `WebAssembly has no \`${what}\`, and the library has: ` +
+    `\`import { ${name} } from 'tosijs-wasm/math.kernels'\`, and \`${name}(…)\``
+  )
+}
+
 /** Compile Math.xxx calls */
 function compileMathCall(
   method: string,
@@ -2865,12 +2883,8 @@ function compileMathCall(
   }
 
   if (IN_LIBRARY.includes(method)) {
-    const four = args.some((arg) => inferExprType(arg, ctx) === 'f32x4')
-    const name = four ? `${method}4` : method
-    ctx.errors.push(
-      `WebAssembly has no \`Math.${method}\`, and the library has: ` +
-        `\`import { ${name} } from 'tosijs-wasm/math.kernels'\`, and \`${name}(…)\``
-    )
+    const types = args.map((arg) => inferExprType(arg, ctx))
+    ctx.errors.push(inLibrary(`Math.${method}`, method, types))
     return [Op.f64_const, ...encodeF64(0)]
   }
 

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Sine, cosine, exp, log and power**: `import { sin, sin4 } from 'tosijs-wasm/math.kernels'`. Each comes for one double, and with
+  a 4 for four singles, which are 3 to 9 times faster than `Math`. See
+  [Math functions](https://wasm.tosijs.net/math/) for how close they are. `Math.sin` in a kernel is still refused, and the message names these.
 - **`i32x4`: four whole numbers together**, with arithmetic, comparisons, shifts and bits. They turn into singles and back, and
   give the bits of singles and doubles. See [Four at a time, or two](https://wasm.tosijs.net/kernels/#four-at-a-time-or-two).
 - **Kernels that use others, or vectors, are faster.** A small kernel is written in place of the calls to it, and so a helper

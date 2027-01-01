@@ -241,7 +241,8 @@ A kernel is a function over numbers and typed arrays. Its body is JavaScript, bu
 - the `f32x4_*`, `f64x2_*` and `i32x4_*` operations
 
 Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`,
-labels and `**`. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
+labels and `**`. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`:
+[the library has them](https://wasm.tosijs.net/math/), to import. A
 kernel returns only with `return`: a last line that is a bare `a + b` is refused.
 
 A kernel can't allocate. The arrays it works on, the one for its results included, are given to it. It

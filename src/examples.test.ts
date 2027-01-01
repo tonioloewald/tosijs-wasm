@@ -168,3 +168,41 @@ it('the galaxies move as JavaScript moves them', async () => {
     )
   ).toBe(true)
 })
+
+it('interference is the same picture, whichever sine it is made of', async () => {
+  const { ways } = await example('examples/interference', 'const bar =', [
+    'ways',
+  ])
+  const [w, h, n] = [64, 48, 5]
+  const xs = Float32Array.from({ length: n }, () => random() * w)
+  const ys = Float32Array.from({ length: n }, () => random() * h)
+  const pictures = Object.values<any>(ways).map((draw) => {
+    const pixels = new Int32Array(w * h)
+    draw(pixels, w, h, xs, ys, n, 0.35, 2.5)
+    return [...new Uint8Array(pixels.buffer)]
+  })
+  expect(new Set(pictures[2]).size).toBeGreaterThan(100)
+  for (const picture of pictures.slice(0, 2))
+    picture.forEach((part, i) => {
+      if (Math.abs(part - pictures[2][i]) > 1)
+        expect(part, `${i}`).toBe(pictures[2][i])
+    })
+})
+
+it('the quick sine of both pages is as close as the library’s sin4', () => {
+  for (const page of ['math', 'examples/interference']) {
+    const text = readFileSync(
+      join(import.meta.dir, `../docs/${page}.md`),
+      'utf8'
+    )
+    const [code] = text.match(/function quickSine[\s\S]*?\n}/)!
+    const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
+    const quickSine = new Function(`${js}; return quickSine`)()
+    for (const top of [4, 1e5, 1e9])
+      for (let i = 0; i < 20_000; i++) {
+        const x = (random() * 2 - 1) * top
+        const off = Math.abs(Math.fround(quickSine(x)) - Math.sin(x))
+        if (off > 1.3e-7) expect(off, `${page}: sine of ${x}`).toBe(0)
+      }
+  }
+})
