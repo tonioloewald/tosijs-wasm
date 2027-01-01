@@ -45,6 +45,8 @@ export function pose(
 }
 ```
 
+[See it at work](https://wasm.tosijs.net/anemone/): a quarter of a million joints, each hung on the one before it.
+
 ## What there is
 
 After an array comes **where to start in it, counted in elements**: `dot(table, row * width, query, 0, width)`. Nobody has to

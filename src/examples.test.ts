@@ -206,3 +206,41 @@ it('the quick sine of both pages is as close as the library’s sin4', () => {
       }
   }
 })
+
+it('the arms of the sea anemone are where JavaScript puts them', async () => {
+  const { sway, swayJS, grow, sizes, constants } = await example(
+    'examples/anemone',
+    '// ---- The page',
+    [
+      'sway',
+      'swayJS',
+      'grow',
+      'sizes',
+      'constants: [JOINTS, POSES, LONG, THINNER]',
+    ]
+  )
+  const arms = 20
+  const of = Object.fromEntries(
+    Object.entries<number>(sizes(arms)).map(([name, length]) => [
+      name,
+      new Float32Array(length),
+    ])
+  )
+  grow(arms, of)
+  for (const time of [0, 1.3, 2.99, 777.7]) {
+    const [kernel, js] = [sway, swayJS].map((move) => {
+      const world = new Float32Array(of.world.length)
+      move(
+        ...[of.poses, of.roots, of.starts, of.turns, world, arms],
+        ...[...constants, Math.fround(time)]
+      )
+      return world
+    })
+    expect(js.every((x: number) => Math.abs(x) < 20)).toBe(true)
+    kernel.forEach((x: number, i: number) => {
+      // a start and a time of hundreds leave a single few digits for the part of a pose
+      if (!(Math.abs(x - js[i]) < 1e-5 * (1 + time)))
+        expect(x, `number ${i} at ${time}`).toBe(js[i])
+    })
+  }
+})
