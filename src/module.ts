@@ -33,6 +33,8 @@ export interface ModuleOptions {
   constants?: Record<string, number>
   /** The file the kernels are from. The module names it, and so do messages. */
   from?: string
+  /** What is imported from packages, for the module to name: `some-vectors/v.kernels`. */
+  packages?: string[]
 }
 
 const PAGE = 65536
@@ -41,10 +43,17 @@ const MOST = 2 ** 31
 /** The text of the `.ts` module for these kernels, each of which needs a `name`. */
 export function writeModule(
   kernels: Kernel[],
-  { memory = 64 * 1024 * 1024, constants = {}, from: file }: ModuleOptions = {}
+  {
+    memory = 64 * 1024 * 1024,
+    constants = {},
+    from: file,
+    packages = [],
+  }: ModuleOptions = {}
 ): string {
-  // it goes in a comment of one line
-  const from = file?.replace(/[\r\n\u2028\u2029]+/g, ' ')
+  // what goes in a comment of one line
+  const inLine = (text: string) =>
+    String(text).replace(/[\r\n\u2028\u2029]+/g, ' ')
+  const from = file && inLine(file)
   const wrong = (why: string) =>
     new KernelError(from === undefined ? why : `${from}: ${why}`)
   if (kernels.length === 0) throw wrong('there are no kernels')
@@ -162,10 +171,14 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
     others.length
       ? `// Exported only for other kernels: ${others.join(', ')}\n`
       : ''
+  }${
+    packages.length
+      ? `// With kernels from: ${packages.map(inLine).join(', ')}\n`
+      : ''
   }
 const $BYTES =
   '${base64}'
-${arrays ? memoryOf(bytes) : NO_MEMORY}
+${arrays || compiled.needsMemory ? memoryOf(bytes) : NO_MEMORY}
 ${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
 ${numbers}${exported.join('\n\n')}

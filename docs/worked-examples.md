@@ -1,4 +1,4 @@
-<!--{"title": "Worked examples", "order": 30, "description": "Four slow functions made fast: where each started, what changed, and where it finished. Two of them ended without WebAssembly."}-->
+<!--{"title": "Worked examples", "order": 30, "description": "Four slow functions made fast: where each started, what changed, and where it finished. Three of them ended without WebAssembly."}-->
 
 # Worked examples
 
@@ -138,7 +138,7 @@ calling for many.
 **Checking one against the other found a mistake**, in the JavaScript. A few points were up to 0.09 mm out, near triangles
 so small that it took them for a single point. The kernel had them right.
 
-**What to take from it:** until 0.2.1, this page said that the kernel was 6 times faster than good JavaScript. It is a little over twice
+**What to take from it:** in 0.2.1, this page said that the kernel was 6 times faster than good JavaScript. It is a little over twice
 as fast as better JavaScript. The number you give for a kernel is only as good as the JavaScript beside it, so when that gets better, measure
 again.
 
@@ -303,7 +303,9 @@ how.
 
 All times are from headless Chrome on Apple silicon, and most were taken on a machine that was busy with other work, so
 trust the ratios more than the milliseconds. Copies to and from a kernel's memory are counted, except in the last example, which needs none. No phone, headset, Firefox or Safari was
-measured. Those of heat binding and of the nearest point are
+measured. Those of heat binding are
 [tosijs-3d's own](https://github.com/tonioloewald/tosijs-3d/blob/main/reviews/wasm-kernel-2026-12-27.md), and the garment round is written up
 [in our repository](https://github.com/tonioloewald/tosijs-wasm/blob/main/reviews/garment-2026-12.md), with the second table of the heat
-binding.
+binding. We measured the nearest point ourselves on a copy of tosijs-3d, and the tree in plain JavaScript is an offer to it that
+isn't published yet, so you can't repeat those yourself. [The kernel](https://github.com/tonioloewald/tosijs-wasm/blob/main/src/corpus/nearest-tree.kernels.ts)
+is in our repository.

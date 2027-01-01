@@ -40,7 +40,7 @@ function inPackage(path: string, source: string, importer: string): string {
   }
   throw new KernelError(
     other === undefined
-      ? `there is no \`${path}\` to be found: is its package installed, and does its \`exports\` have it?`
+      ? `there is no \`${path}\` to be found: is its package installed, and do its \`exports\` have it, with a \`default\`?`
       : `\`${path}\` is ${other}, and kernels are only in a file that ends in .kernels.ts: its package has to say so in its \`exports\``
   )
 }

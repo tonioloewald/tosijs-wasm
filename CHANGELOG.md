@@ -4,19 +4,26 @@
 
 ## [0.3.0] - 2027-01-01
 
-Kernels that compiled before give the same modules, byte for byte, so there is nothing to write again. The one exception is
+Kernels that worked before give the same modules, byte for byte, so there is nothing to write again. The one exception is
 marked BREAKING below.
 
 - **A kernel can use kernels from another file, or from a package**: `import { apart } from './vectors.kernels'`. What it uses
   is compiled into its own module, which still imports nothing. So kernels can be shared, and a library of them is worth
   writing: such a call costs about a nanosecond, and one from JavaScript about fifty. See
-  [Kernels from other files](https://wasm.tosijs.net/kernels/).
+  [Kernels from other files](https://wasm.tosijs.net/kernels/#kernels-from-other-files).
 - **An exported kernel can take and return vectors**, for the kernels of other files. Its module leaves it out, and says so,
   because JavaScript has no value for a vector.
 - **BREAKING:** a kernel named like an operation, such as `f32x4_abs`, is refused. A call of it used the built-in operation
   instead, and so could give a wrong number. Every version before this one is affected. Give it another name.
-- **Corrected:** the README said that a kernel finds the nearest point on a body 6 times faster than good JavaScript. Against
-  the best JavaScript we have since written for it, it is a little over twice as fast.
+- **For programs that use `readKernels`, `compileKernels` or `writeModule`:** `readKernels` takes a third argument, a function that
+  opens the files that are imported (its type is `Open`). A `Kernel` can say which `file` it is from, which kernels it
+  `calls` by which names, and that it is only `forKernels`, and a module can name the `packages` in it. All of them can be
+  left out. Where a file imports kernels, the `id` of an imported one is `file#name`.
+- **Fixed:** a file with a private kernel that takes an array, which nothing used, and no exported one that does, got a module
+  that couldn't run.
+- **Corrected:** the times for finding the nearest point on a body, in the README and on two other pages. A kernel was said to be
+  6 times faster than good JavaScript. Against the best JavaScript we have since written for it, it is a little over twice as
+  fast.
 
 ## [0.2.1] - 2026-12-31
 

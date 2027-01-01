@@ -82,8 +82,16 @@ export function f(v: Float32Array): f64 {
   return at(v, 1) + f32x4_extract_lane(twice(f32x4_load(v, 0)), 2)
 }`
     )
+    // a memory, and nothing for JavaScript to put in it
+    writeFileSync(
+      join(dir, 'inside.kernels.ts'),
+      `import type { f64, i32 } from 'tosijs-wasm/kernel'
+export function four(xs: Float32Array, i: i32): f32x4 { return f32x4_load(xs, i * 4) }
+export function area(w: f64, h: f64): f64 { return w * h }`
+    )
     const lines: string[] = []
-    expect(run(['use.kernels.ts'], dir, (line) => lines.push(line))).toBe(0)
+    run(['.'], dir, (line) => lines.push(line))
+    expect(lines).toEqual(['wrote inside.wasm.ts', 'wrote use.wasm.ts'])
     const module = await import(join(dir, 'use.wasm.ts'))
     expect(module.f(new Float32Array([1, 2, 3, 4]))).toBe(8)
     writeFileSync(
@@ -115,7 +123,12 @@ at('', 1)`
               isolatedModules: true,
               verbatimModuleSyntax: true,
             },
-            files: ['use.ts', 'use.kernels.ts', 'use.wasm.ts', 'wrong.ts'],
+            files: ['use.ts', 'wrong.ts'].concat(
+              ['use', 'inside'].flatMap((f) => [
+                `${f}.kernels.ts`,
+                `${f}.wasm.ts`,
+              ])
+            ),
           })
         )
         return new Response(tsc(dir, '-p', config).stdout).text()

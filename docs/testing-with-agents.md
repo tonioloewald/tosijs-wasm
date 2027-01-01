@@ -68,7 +68,7 @@ The first of those became [a worked example](https://wasm.tosijs.net/worked-exam
 
 - **We are not easier than AssemblyScript, as far as we can show.** On the small tasks it was right 40 times of 40, and we were 37. On the
   hard one both were right each time, in about the same time and with about the same number of tokens.
-- **Models have read years of AssemblyScript, and nothing of ours.** A 15 kB guide made up for that, which we think is the
+- **Models have read years of AssemblyScript, and nothing of ours.** A 15 kB guide (it is longer now) made up for that, which we think is the
   most useful result.
 - **Nobody has had a wrong number from it.** All failures so far were refusals, by name.
 - **Three runs of a hard task are few.** They say what can happen, not how often.

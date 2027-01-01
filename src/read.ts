@@ -54,7 +54,12 @@ export function readKernels(
 ): KernelFile {
   const file = readOne(text, from, open, new Map(), [from])
   const { kernels, options } = file
-  if (file.reach.size === kernels.length) return { kernels, options }
+  const packages = new Set(file.packages)
+  const done = (all: Kernel[]): KernelFile => {
+    if (packages.size) options.packages = [...packages].sort()
+    return { kernels: all, options }
+  }
+  if (file.reach.size === kernels.length) return done(kernels)
 
   // Two files may have kernels of the same name, so each kernel says which ones its calls mean.
   const queue = kernels.map((kernel) => ({ kernel, file }))
@@ -64,8 +69,12 @@ export function readKernels(
   const linked: Kernel[] = []
   for (const one of queue) {
     const { kernel } = one
+    for (const name of one.file.packages) packages.add(name)
     const calls: [string, string][] = []
-    for (const word of new Set(onlyCode(kernel.body).match(/[\w$]+/g))) {
+    // what is called, and perhaps a name or two more: `dot(x)`, or `(dot)(x)`
+    for (const word of new Set(
+      onlyCode(kernel.body).match(/[\w$]+(?=[\s)]*\()/g)
+    )) {
       const to = one.file.reach.get(word)
       if (!to) continue
       calls.push([word, idOf(to)])
@@ -87,7 +96,7 @@ export function readKernels(
       }),
     })
   }
-  return { kernels: linked, options }
+  return done(linked)
 }
 
 /** A kernel, and the file it is in. */
@@ -102,6 +111,8 @@ interface OneFile extends KernelFile {
   reach: Map<string, Reached>
   /** What another file can import. */
   exports: Map<string, Kernel | Constant>
+  /** What it imports that isn't a file beside it. */
+  packages: Set<string>
 }
 
 /** One file, and through it those it imports. `trail` is the files that led here, this one last. */
@@ -123,7 +134,8 @@ function readOne(
   const options: ModuleOptions = { from, constants: exported }
   const reach: OneFile['reach'] = new Map()
   const exports: OneFile['exports'] = new Map()
-  const file: OneFile = { from, kernels, options, reach, exports }
+  const packages = new Set<string>()
+  const file: OneFile = { from, kernels, options, reach, exports, packages }
   const names = new Set<string>()
   const declare = (name: string, at: number) => {
     if (names.has(name)) refuse(at, `\`${name}\` is declared twice`)
@@ -176,6 +188,7 @@ function readOne(
       ])
       known.set(other.from, theirs)
     }
+    if (!/^[./#]/.test(path)) packages.add(path)
     for (const one of list!.split(',').map((s) => s.trim())) {
       if (!one) continue // after the last comma
       if (/^type\s+(?!as\b)/.test(one))

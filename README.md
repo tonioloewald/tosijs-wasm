@@ -28,8 +28,8 @@ compile their kernels in the page, and you can edit them.
 ## What it is for
 
 A loop that stays slow however well the JavaScript is written, and runs over numbers. For example,
-[tosijs-3d](https://github.com/tonioloewald/tosijs-3d) looks for the nearest point on a body, 12,000
-points at a time (headless Chrome, on an M-series Mac, December 2026):
+[tosijs-3d](https://github.com/tonioloewald/tosijs-3d) needs the nearest point on a body. For 12,000
+points in one call (headless Chrome, on an M-series Mac, December 2026):
 
 | Optimization strategy | Time |
 | --- | --- |

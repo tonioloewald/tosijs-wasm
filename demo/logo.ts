@@ -4,13 +4,17 @@ page without JavaScript show the image. Here the animation takes its place, star
 frame that looks like the image, so that nothing jumps.
 
 It is still while it can't be seen, and where less motion is asked for the image stays. From tosijs-3d's
-demo/scene-posters.ts, which has more to do.
+demo/scene-posters.ts, which has more to do. It can go when <tosi-lottie> shows its image until it plays, and stops
+while it can't be seen (tosijs-ui's #3817 and #5150).
 */
 import { scriptTag } from 'tosijs-ui'
 
 // The one <tosi-lottie> loads, so that a page with both loads it once.
 const PLAYER =
   'https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js'
+
+/** What is playing, and how to end it when its page is left. */
+const playing = new Map<HTMLElement, () => void>()
 
 async function animate(img: HTMLImageElement): Promise<void> {
   const { bodymovin } = await scriptTag(PLAYER, 'bodymovin')
@@ -36,13 +40,14 @@ async function animate(img: HTMLImageElement): Promise<void> {
     img.style.opacity = '0'
     animation.goToAndStop(Number(img.dataset.lottieStart ?? 0), true)
     const seen = new IntersectionObserver((entries) => {
-      if (!frame.isConnected) {
-        seen.disconnect()
-        animation.destroy()
-      } else if (entries[entries.length - 1].isIntersecting) animation.play()
+      if (entries[entries.length - 1].isIntersecting) animation.play()
       else animation.pause()
     })
     seen.observe(frame)
+    playing.set(frame, () => {
+      seen.disconnect()
+      animation.destroy()
+    })
   })
 }
 
@@ -51,6 +56,11 @@ export function liveLogo(): void {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const met = new WeakSet<Element>()
   const look = () => {
+    for (const [frame, end] of playing)
+      if (!frame.isConnected) {
+        playing.delete(frame)
+        end()
+      }
     for (const img of Array.from(
       document.querySelectorAll<HTMLImageElement>('img[data-lottie]')
     )) {

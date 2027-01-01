@@ -27,7 +27,8 @@ function square(x: f64): f64 {
 ```
 
 - **Every function is a kernel.** One without `export` can only be called by the others. An exported name can't be
-  `ready`, `space` or `buffer`, which every module has, and nothing exported starts with a `$`.
+  `ready`, `space` or `buffer`, which every module has, and nothing exported starts with a `$`. No kernel's name starts
+  with `f32x4_`, `f64x2_` or `v128_`, which are for operations.
 - **It says all its types**: each parameter's, and what it returns, `void` included.
 - **`const` at the top is a number** with a name: numbers, arithmetic, the constants above it, and `Math.PI`
   and its like. It means what the number would mean written out, so `4` is an `i32` and `4.0` an `f64`. Say
@@ -44,7 +45,7 @@ Anything else is refused, with its line.
 `./nearest.wasm.js` with `moduleResolution: nodenext`, and `./nearest.wasm.ts` if Node or Bun runs the
 TypeScript itself. `tsc` has to know `WebAssembly` and `atob`: have `dom` in its `lib`, or `@types/node`.
 
-**Import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
+**In your program, import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
 run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.
 
 ## Kernels from other files
@@ -110,8 +111,9 @@ export function nearestRow(
   nothing and has one memory. It exports only what `search.kernels.ts` exports.
 - **Write the path as your project does**: `./vectors.kernels`, or with `.js` or `.ts` after it. `as` gives a kernel
   another name. Files can't import each other in a circle.
-- **Such a call costs about a nanosecond.** From JavaScript it costs about fifty, so put the loop in the kernel: with a
-  million rows of four numbers that was 1.7 ms instead of 49, in Chrome on an M5 Max. Written out in full it took 0.8.
+- **Such a call costs about a nanosecond.** From JavaScript it costs about fifty, so put the loop in the kernel. A search for
+  the best dot product in a million rows of four numbers took 1.7 ms that way instead of 49, in Chrome on an M5 Max, and
+  0.8 with the dot product written out in full.
 - **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
   module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
 - **`MEMORY` is not shared**: a module's room is what its own file says.
@@ -131,7 +133,8 @@ gives `tsc` only the types, so that its source isn't judged by your settings:
 }
 ```
 
-The first is for JavaScript, and the second for kernels. `tsc` writes both files in `dist` if `declaration` is on.
+The first is for JavaScript, and the second for kernels, which needs its `default`. The module you write names the packages
+whose kernels are in it. Run `tosijs-wasm` again after you update one. `tsc` writes both files in `dist` if `declaration` is on.
 
 ## The command
 
@@ -235,7 +238,7 @@ A kernel is a function over numbers and typed arrays. Its body is JavaScript, bu
 - reading and writing an array parameter: `xs[i]`
 - `Math.sqrt`, `abs`, `floor`, `ceil`, `trunc`, `min`, `max`
 - `Math.clz32`, of a whole number
-- calls to the other kernels of the same module, in any order
+- calls to the other kernels of its file, in any order, and to those it imports
 - the `f32x4_*` and `f64x2_*` operations
 
 Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`,

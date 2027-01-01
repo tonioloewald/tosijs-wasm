@@ -134,6 +134,71 @@ export function f(x: f64): f32 { return f32x4_extract_lane(half(f32x4_splat(x)),
     )
   })
 
+  it('has a memory if any kernel in it needs one, though none takes an array from JavaScript', async () => {
+    const area = 'export function area(w: f64, h: f64): f64 { return w * h }'
+    for (const files of [
+      // one that only kernels can call
+      {
+        a: `export function four(xs: Float32Array, i: i32): f32x4 { return f32x4_load(xs, i * 4) }\n${area}`,
+      },
+      // one that nothing calls
+      {
+        a: `function first(xs: Float32Array): f32 { return xs[0] }\n${area}`,
+      },
+      // one from another file, in a branch that isn't taken
+      {
+        a: `import { first } from './b.kernels'
+function none(xs: Float32Array): f32 { return first(xs) }\n${area}`,
+        b: 'export function first(xs: Float32Array): f32 { return xs[0] }',
+      },
+    ] as Record<string, string>[]) {
+      const module = await load(files)
+      await module.ready
+      expect(module.area(3, 4)).toBe(12)
+      expect(Object.keys(module).sort()).toEqual(['area', 'ready'])
+    }
+  })
+
+  it('is not a kernel that only has the name of a variable', async () => {
+    const files = {
+      a: `import { scaled, by } from './b.kernels'
+export function f(x: f64, length: f64): f64 { const by = length; return (scaled)(x, by) }`,
+      b: `export function scaled(x: f64, length: f64): f64 { return x * length }
+export function length(xs: Float32Array): f64 { return xs[0] }
+export function by(x: f64): f64 { return x }`,
+    }
+    expect(read(files).kernels.map((k) => k.name)).toEqual(['f', 'scaled'])
+    expect((await load(files)).f(3, 4)).toBe(12)
+  })
+
+  it('from a package is said at the top, through other files too, and nowhere else', () => {
+    const files: Record<string, string> = {
+      a: `import { b } from './b.kernels'
+export function f(x: f64): f64 { return b(x) }`,
+      b: `import { one } from 'some-vectors/v.kernels'
+import { TWO } from '@of/numbers/n.kernels.js'
+export function b(x: f64): f64 { return one(x) + TWO }`,
+      'some-vectors/v': `import { c } from './c.kernels'
+export function one(x: f64): f64 { return c(x) }`,
+      c: 'export function c(x: f64): f64 { return x }',
+      '@of/numbers/n': `export const TWO = 2
+export function two(): f64 { return TWO }`,
+    }
+    const written = (main: string) => {
+      const { kernels, options } = read(files, main)
+      return writeModule(kernels, options)
+    }
+    expect(written('a')).toContain(
+      '\n// With kernels from: @of/numbers/n.kernels.js, some-vectors/v.kernels\n'
+    )
+    expect(written('some-vectors/v')).not.toContain('With kernels from')
+    const sneaky = writeModule(read(files, 'c').kernels, {
+      packages: ['a\nalert(1)', 'b\u2028alert(2)\r\n'],
+    })
+    for (const line of sneaky.split(/[\n\r\u2028\u2029]/))
+      if (/alert/.test(line)) expect(line).toStartWith('// With kernels from: ')
+  })
+
   it('a kernel that is checked in its own file isn’t checked again', () => {
     const { kernels } = read({
       a: `import { b } from './b.kernels'

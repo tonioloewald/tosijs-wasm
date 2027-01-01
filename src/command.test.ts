@@ -117,7 +117,7 @@ export function f(x: f64): f64 { return tens(x) }`
   expect(command('b').said).toMatch(/a\.kernels\.ts:1: .*v\.kernels\.js/)
   put('b/a.kernels.ts', imports('nowhere/v.kernels'))
   expect(command('b').said).toMatch(
-    /a\.kernels\.ts:1: there is no `nowhere\/v\.kernels`.*installed/
+    /a\.kernels\.ts:1: there is no `nowhere\/v\.kernels`.*installed.*`default`/
   )
 })
 
