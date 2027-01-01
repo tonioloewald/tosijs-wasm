@@ -2,7 +2,10 @@
 
 # Changelog
 
-## Unreleased
+## [0.4.1] - 2027-01-02
+
+If your kernels import `sin`, `cos` or `pow`, run `tosijs-wasm` again after the upgrade: those modules have changed, so `--check` fails until
+you do. No other module changes.
 
 - **Tangent, and from a sine, a cosine, a tangent or a point to its angle**: `tan`, `asin`, `acos`, `atan` and `atan2` in
   `tosijs-wasm/math.kernels`, and `tan4`, `asin4`, `acos4`, `atan4` and `atan2x4` for four singles, which are 5 to 11 times faster than `Math`.
