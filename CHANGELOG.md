@@ -2,7 +2,10 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2027-01-01
+
+Kernels that compiled before give the same modules, byte for byte, so there is nothing to write again. The one exception is
+marked BREAKING below.
 
 - **A kernel can use kernels from another file, or from a package**: `import { apart } from './vectors.kernels'`. What it uses
   is compiled into its own module, which still imports nothing. So kernels can be shared, and a library of them is worth
@@ -11,7 +14,9 @@
 - **An exported kernel can take and return vectors**, for the kernels of other files. Its module leaves it out, and says so,
   because JavaScript has no value for a vector.
 - **BREAKING:** a kernel named like an operation, such as `f32x4_abs`, is refused. A call of it used the built-in operation
-  instead, and so could give a wrong number. Give it another name.
+  instead, and so could give a wrong number. Every version before this one is affected. Give it another name.
+- **Corrected:** the README said that a kernel finds the nearest point on a body 6 times faster than good JavaScript. Against
+  the best JavaScript we have since written for it, it is a little over twice as fast.
 
 ## [0.2.1] - 2026-12-31
 
