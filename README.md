@@ -22,8 +22,8 @@ dependency (acorn), and what it writes imports nothing.
 JavaScript.
 
 **See it work hard:** [a starfield](https://wasm.tosijs.net/starfield/) of half a million stars,
-[colliding galaxies](https://wasm.tosijs.net/galaxies/) and [vector search](https://wasm.tosijs.net/vector-search/). They
-compile their kernels in the page, and you can edit them.
+[colliding galaxies](https://wasm.tosijs.net/galaxies/), [vector search](https://wasm.tosijs.net/vector-search/) and
+[a sea anemone](https://wasm.tosijs.net/anemone/) with a quarter of a million joints. They compile their kernels in the page, and you can edit them.
 
 ## What it is for
 
@@ -88,6 +88,14 @@ In CI, `tosijs-wasm --check` fails if a module is out of date, as it can be afte
 **4. Say what it must agree with.** A kernel that returns `Checked<f64, typeof dotPlain, 0.001>` names its
 JavaScript and how close it has to be, and `checkKernels` compares the two in a test
 ([how](https://wasm.tosijs.net/kernels/#checked-against-javascript)).
+
+**There is a library to import from**, in a kernel: [sine, cosine, exp, log and power](https://wasm.tosijs.net/math/), and
+[linear algebra](https://wasm.tosijs.net/linear-algebra/), from dot products to matrices and rotations. To call one from JavaScript
+without writing a kernel, a file with this line is enough:
+
+```typescript
+export { multiply } from 'tosijs-wasm/linalg.kernels'
+```
 
 [Worked examples](https://wasm.tosijs.net/worked-examples/) follows four functions from where they started to where they
 finished, and [Making it faster](https://wasm.tosijs.net/making-it-faster/) is how we go about it.

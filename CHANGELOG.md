@@ -2,8 +2,12 @@
 
 # Changelog
 
-## Unreleased
+## [0.4.0] - 2027-01-01
 
+A library for kernels to import, and faster kernels. **Run `tosijs-wasm` again after the upgrade:** the modules it writes have
+changed, so `--check` fails until you do. What the kernels do is the same.
+
+- **BREAKING:** a kernel's name can't start with `i32x4_`, which is now for operations. Give it another name.
 - **Linear algebra**: `tosijs-wasm/linalg.kernels` has dot products, distances, matrix products, the best matches in a table, 4 by 4
   matrices and quaternions. Where there is a lot to do it takes a third to an eighth of the time of the best JavaScript. See
   [Linear algebra](https://wasm.tosijs.net/linear-algebra/).
@@ -18,13 +22,11 @@
   give the bits of singles and doubles. See [Four at a time, or two](https://wasm.tosijs.net/kernels/#four-at-a-time-or-two).
 - **Kernels that use others, or vectors, are faster.** A small kernel is written in place of the calls to it, and so a helper
   costs nothing. A number given to every lane, as in `f32x4_splat(0.5)`, is a vector made beforehand. Together that took
-  a loop over four sines at a time from 0.92 to 0.57 ns a number, in Chrome on an M5 Max. Run `tosijs-wasm` again to get it:
-  the modules it writes have changed, so `--check` fails until you do.
+  a loop over four sines at a time from 0.92 to 0.57 ns a number, in Chrome on an M5 Max.
 - **`f32x4_shuffle`**, and of `i32x4` and `f64x2`: a vector with lanes from any place in two others. And
   `f64x2_promote_low_f32x4` and `f32x4_demote_f64x2_zero`, from singles to doubles and back.
 - **`f32x4_nearest`** and `f64x2_nearest`: the nearest whole number, and the even one of two as near.
 - **Fixed:** `const LEAST = -2147483648` in a file of kernels was an `f64`. It is an `i32`, as in a kernel.
-- **BREAKING:** a kernel's name can't start with `i32x4_`, which is now for operations. Give it another name.
 
 ## [0.3.0] - 2027-01-01
 
