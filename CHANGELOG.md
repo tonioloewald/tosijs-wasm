@@ -2,6 +2,12 @@
 
 # Changelog
 
+## Unreleased
+
+- **`i32x4`: four whole numbers together**, with arithmetic, comparisons, shifts and bits. They turn into singles and back, and
+  give the bits of singles and doubles. See [Four at a time, or two](https://wasm.tosijs.net/kernels/#four-at-a-time-or-two).
+- **BREAKING:** a kernel's name can't start with `i32x4_`, which is now for operations. Give it another name.
+
 ## [0.3.0] - 2027-01-01
 
 Kernels that worked before give the same modules, byte for byte, so there is nothing to write again. The one exception is

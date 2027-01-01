@@ -68,6 +68,7 @@ const Type = {
   f64: 0x7c,
   f32x4: 0x7b,
   f64x2: 0x7b,
+  i32x4: 0x7b,
   mask32x4: 0x7b,
   mask64x2: 0x7b,
   funcref: 0x70,
@@ -290,10 +291,13 @@ const SimdOp = {
   v128_const: 0x0c,
 
   // Splat (one number → every lane)
+  i32x4_splat: 0x11,
   f32x4_splat: 0x13,
   f64x2_splat: 0x14,
 
   // Lane access
+  i32x4_extract_lane: 0x1b,
+  i32x4_replace_lane: 0x1c,
   f32x4_extract_lane: 0x1f,
   f32x4_replace_lane: 0x20,
   f64x2_extract_lane: 0x21,
@@ -326,8 +330,32 @@ const SimdOp = {
   f64x2_div: 0xf3,
   f64x2_min: 0xf4,
   f64x2_max: 0xf5,
+  i32x4_abs: 0xa0,
+  i32x4_neg: 0xa1,
+  i32x4_shl: 0xab,
+  i32x4_shr: 0xac,
+  i32x4_shru: 0xad,
+  i32x4_add: 0xae,
+  i32x4_sub: 0xb1,
+  i32x4_mul: 0xb5,
+  i32x4_min: 0xb6,
+  i32x4_max: 0xb8,
+  v128_not: 0x4d,
+  v128_and: 0x4e,
+  v128_or: 0x50,
+  v128_xor: 0x51,
+
+  // Whole numbers ↔ singles
+  i32x4_trunc_sat_f32x4: 0xf8,
+  f32x4_convert_i32x4: 0xfa,
 
   // Comparisons → a mask (every bit of a lane 1 where true, 0 where not)
+  i32x4_eq: 0x37,
+  i32x4_ne: 0x38,
+  i32x4_lt: 0x39,
+  i32x4_gt: 0x3b,
+  i32x4_le: 0x3d,
+  i32x4_ge: 0x3f,
   f32x4_eq: 0x41,
   f32x4_ne: 0x42,
   f32x4_lt: 0x43,
@@ -343,7 +371,7 @@ const SimdOp = {
 
   v128_any_true: 0x53,
   // A mask → one bit for each lane, the first lane in the lowest
-  f32x4_bitmask: 0xa4,
+  f32x4_bitmask: 0xa4, // i32x4's too
   f64x2_bitmask: 0xc4,
 
   // Lane-wise blend: bitselect(a, b, mask) — bits of a where mask=1, else b.
@@ -576,7 +604,7 @@ function disassemble(
             .join(' ')}`
         )
       } else if (
-        subOp >= SimdOp.f32x4_extract_lane &&
+        subOp >= SimdOp.i32x4_extract_lane &&
         subOp <= SimdOp.f64x2_replace_lane
       ) {
         const lane = code[i]
@@ -605,7 +633,7 @@ const typeName = (code: number) =>
     : Object.entries(Type).find(([, c]) => c === code)?.[0]
 
 /** One number, or several side by side. */
-type VectorType = 'f32x4' | 'f64x2' | 'mask32x4' | 'mask64x2'
+type VectorType = 'f32x4' | 'f64x2' | 'i32x4' | 'mask32x4' | 'mask64x2'
 /**
  * What an expression can be. WebAssembly has one type for all the vectors, so it would take a pair of
  * doubles for four singles and give nonsense: they are told apart here.
@@ -616,10 +644,14 @@ type ReturnType = 'i32' | 'f32' | 'f64' | VectorType
 const VECTORS: Record<string, string> = {
   f32x4: 'an f32x4',
   f64x2: 'an f64x2',
+  i32x4: 'an i32x4',
   mask32x4: 'an f32x4 mask',
   mask64x2: 'an f64x2 mask',
 }
 const isVector = (type: WasmValueType): type is VectorType => type in VECTORS
+/** What the operations on a vector of this type start with. */
+const lanesOf = (type: VectorType) =>
+  type === 'i32x4' ? type : type.endsWith('x4') ? 'f32x4' : 'f64x2'
 const say = (type: WasmValueType) => VECTORS[type] ?? `a number (${type})`
 
 /** Typed array info */
@@ -1170,13 +1202,17 @@ function compileVectorPointer(
   node: acorn.Expression,
   ctx: CompileContext
 ): number[] {
-  const wanted = operation.startsWith('f32x4') ? 'Float32Array' : 'Float64Array'
+  const wanted = operation.startsWith('f32x4')
+    ? 'Float32Array'
+    : operation.startsWith('i32x4')
+    ? 'Int32Array'
+    : 'Float64Array'
   const param = arrayParam(node, ctx)
   if (param?.arrayType === wanted)
     return [Op.local_get, ...encodeULEB128(getLocal(ctx, param.name)!.index)]
   ctx.errors.push(
     param
-      ? `${operation} takes a ${wanted}, and \`${param.name}\` is ${aOr(
+      ? `${operation} takes ${aOr(wanted)}, and \`${param.name}\` is ${aOr(
           param.arrayType!
         )}`
       : `${
@@ -2220,6 +2256,12 @@ const IN_LANES: Record<string, string> = {
   '===': 'eq',
   '!=': 'ne',
   '!==': 'ne',
+  '&': 'and',
+  '|': 'or',
+  '^': 'xor',
+  '<<': 'shl',
+  '>>': 'shr',
+  '>>>': 'shru',
 }
 
 /** `left operator right`: every way of writing one comes here. `resultOf` says what it gives. */
@@ -2238,10 +2280,10 @@ function operate(
   }
   const vector = [leftType, rightType].find(isVector)
   if (vector) {
-    const lanes = vector.endsWith('x4') ? 'f32x4' : 'f64x2'
+    const use = `${lanesOf(vector)}_${IN_LANES[operator]}`
     ctx.errors.push(
       `\`${operator}\` works on one number, and this is ${say(vector)}` +
-        (IN_LANES[operator] ? `: use ${lanes}_${IN_LANES[operator]}` : '')
+        (use in SIMD ? `: use ${use}` : '')
     )
     return []
   }
@@ -2284,10 +2326,10 @@ function compileUnaryExpr(
           type: inferExprType(node.argument, ctx),
         }
   if (isVector(type)) {
-    const lanes = type.endsWith('x4') ? 'f32x4' : 'f64x2'
+    const use = `${lanesOf(type)}_${node.operator === '~' ? 'not' : 'neg'}`
     ctx.errors.push(
       `\`${node.operator}\` works on one number, and this is ${say(type)}` +
-        (node.operator === '-' ? `: use ${lanes}_neg` : '')
+        ('-~'.includes(node.operator) && use in SIMD ? `: use ${use}` : '')
     )
     return []
   }
@@ -2720,7 +2762,7 @@ function compileCall(
   ctx.errors.push(
     node.callee.type === 'Identifier'
       ? `there is no kernel \`${calleeText}\` here, and nothing else can be called: a kernel can call the ` +
-          'others of its file, those it imports, `Math` and the `f32x4_*` and `f64x2_*` operations'
+          'others of its file, those it imports, `Math` and the `f32x4_*`, `f64x2_*` and `i32x4_*` operations'
       : `Unsupported function call: ${calleeText}`
   )
   return [Op.f64_const, ...encodeF64(0)]
@@ -2818,8 +2860,9 @@ function convertOp(
 
 /** What an operation on vectors takes and gives. */
 interface Simd {
-  op: number
-  takes: ('address' | 'offset' | 'lane' | 'number' | VectorType)[]
+  /** Nothing when the bits only get another type. */
+  op?: number
+  takes: ('address' | 'offset' | 'lane' | 'number' | 'count' | VectorType)[]
   gives: WasmValueType
 }
 
@@ -2827,6 +2870,7 @@ const SIMD: Record<string, Simd> = Object.create(null)
 for (const [lanes, one, mask] of [
   ['f32x4', 'f32', 'mask32x4'],
   ['f64x2', 'f64', 'mask64x2'],
+  ['i32x4', 'i32', 'mask32x4'],
 ] as const) {
   const add = (
     names: string,
@@ -2846,13 +2890,43 @@ for (const [lanes, one, mask] of [
   add('store', ['address', 'offset', lanes], 'i32', SimdOp.v128_store)
   add('extract_lane', [lanes, 'lane'], one)
   add('replace_lane', [lanes, 'lane', 'number'], lanes)
-  add('abs neg sqrt ceil floor trunc', [lanes], lanes)
-  add('add sub mul div min max', [lanes, lanes], lanes)
+  add('abs neg', [lanes], lanes)
+  add('add sub mul min max', [lanes, lanes], lanes)
+  if (lanes === 'i32x4') {
+    for (const name of ['and', 'or', 'xor'] as const)
+      add(name, [lanes, lanes], lanes, SimdOp[`v128_${name}`])
+    add('not', [lanes], lanes, SimdOp.v128_not)
+    add('shl shr shru', [lanes, 'count'], lanes)
+  } else {
+    add('sqrt ceil floor trunc', [lanes], lanes)
+    add('div', [lanes, lanes], lanes)
+  }
   add('eq ne lt le gt ge', [lanes, lanes], mask)
   // (mask, a, b): a where the mask is true. v128.bitselect wants the mask last.
   add('select', [mask, lanes, lanes], lanes, SimdOp.v128_bitselect)
   add('any_true', [mask], 'i32', SimdOp.v128_any_true)
-  add('bitmask', [mask], 'i32')
+  add(
+    'bitmask',
+    [mask],
+    'i32',
+    lanes === 'i32x4' ? SimdOp.f32x4_bitmask : undefined
+  )
+}
+// From one kind to another, by value (named as in WebAssembly) and by their bits.
+for (const [to, name, from] of [
+  ['i32x4', 'trunc_sat', 'f32x4'],
+  ['f32x4', 'convert', 'i32x4'],
+  ['i32x4', 'reinterpret', 'f32x4'],
+  ['f32x4', 'reinterpret', 'i32x4'],
+  ['i32x4', 'reinterpret', 'f64x2'],
+  ['f64x2', 'reinterpret', 'i32x4'],
+] as const) {
+  const full = `${to}_${name}_${from}`
+  SIMD[full] = {
+    op: SimdOp[full as keyof typeof SimdOp],
+    takes: [from],
+    gives: to,
+  }
 }
 
 /** Their names. src/kernel.ts declares each for the editor and `tsc`. */
@@ -2875,10 +2949,9 @@ function compileSIMDCall(
     )
     return []
   }
-  const [lanes, one] = name.startsWith('f32x4')
-    ? (['f32x4', 'f32'] as const)
-    : (['f64x2', 'f64'] as const)
-  const last = lanes === 'f32x4' ? 3 : 1
+  const lanes = name.slice(0, 5)
+  const one = lanes.slice(0, 3) as 'f32' | 'f64' | 'i32'
+  const last = lanes.endsWith('x4') ? 3 : 1
   let lane: number[] = []
   const given = simd.takes.map((takes, i) => {
     const arg = args[i]
@@ -2893,6 +2966,8 @@ function compileSIMDCall(
         ]
       case 'number':
         return compileAs(arg, one, ctx, `a lane of ${lanes}`)
+      case 'count':
+        return compileAs(arg, 'i32', ctx, `how far ${name} shifts`)
       case 'lane': {
         const at =
           arg.type === 'Literal'
@@ -2935,14 +3010,15 @@ function compileSIMDCall(
     // It gives nothing, so leave a 0 for the statement it is in to drop.
     return [
       ...given.flat(),
-      ...encodeSIMDMemarg(simd.op, 2, 0),
+      ...encodeSIMDMemarg(simd.op!, 2, 0),
       Op.i32_const,
       0,
     ]
   }
   // align 2 (four bytes) is all a Float32Array promises
   if (name.endsWith('_load'))
-    return [...given.flat(), ...encodeSIMDMemarg(simd.op, 2, 0)]
+    return [...given.flat(), ...encodeSIMDMemarg(simd.op!, 2, 0)]
+  if (simd.op === undefined) return given.flat()
   return [...given.flat(), ...encodeSIMD(simd.op), ...lane]
 }
 
@@ -3073,12 +3149,12 @@ export const vectorIn = (params: string[], returnType?: string) =>
   )
 
 /** What starts like this is called as an operation, whatever else has its name. */
-const OPERATION = /^(f32x4|f64x2|v128)_/
+const OPERATION = /^(f32x4|f64x2|i32x4|v128)_/
 
 /** Why a kernel can't be called `name`, if it can't. */
 export const takenForOperation = (name: string): string | undefined =>
   OPERATION.test(name)
-    ? `\`${name}\` would be taken for an operation: a kernel's name can't start with \`f32x4_\`, \`f64x2_\` or \`v128_\``
+    ? `\`${name}\` would be taken for an operation: a kernel's name can't start with \`f32x4_\`, \`f64x2_\`, \`i32x4_\` or \`v128_\``
     : undefined
 
 /** The typed arrays a kernel may take. */

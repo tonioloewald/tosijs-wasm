@@ -28,7 +28,7 @@ function square(x: f64): f64 {
 
 - **Every function is a kernel.** One without `export` can only be called by the others. An exported name can't be
   `ready`, `space` or `buffer`, which every module has, and nothing exported starts with a `$`. No kernel's name starts
-  with `f32x4_`, `f64x2_` or `v128_`, which are for operations.
+  with `f32x4_`, `f64x2_`, `i32x4_` or `v128_`, which are for operations.
 - **It says all its types**: each parameter's, and what it returns, `void` included.
 - **`const` at the top is a number** with a name: numbers, arithmetic, the constants above it, and `Math.PI`
   and its like. It means what the number would mean written out, so `4` is an `i32` and `4.0` an `f64`. Say
@@ -239,7 +239,7 @@ A kernel is a function over numbers and typed arrays. Its body is JavaScript, bu
 - `Math.sqrt`, `abs`, `floor`, `ceil`, `trunc`, `min`, `max`
 - `Math.clz32`, of a whole number
 - calls to the other kernels of its file, in any order, and to those it imports
-- the `f32x4_*` and `f64x2_*` operations
+- the `f32x4_*`, `f64x2_*` and `i32x4_*` operations
 
 Anything else doesn't compile, and the message names it. **You may miss** `var`, `switch`,
 labels and `**`. Nothing can call out to JavaScript, so there is no `Math.sin` or `Math.pow`. A
@@ -313,7 +313,7 @@ What counts as whole: an `i32`, `Math.floor`, `ceil` and `trunc`, what `%` and t
 `abs` of those. `/` never does. If a number made an `i32` turns out to be `NaN`, or beyond 32 bits, an `i32` can't hold it
 and the kernel throws. So does putting one in an element of an array of whole numbers.
 
-**To be sure of a type, say it:** `let n: i32 = 0`, or `f32`, `f64`, `f32x4` or `f64x2`.
+**To be sure of a type, say it:** `let n: i32 = 0`, or `f32`, `f64`, `f32x4`, `f64x2` or `i32x4`.
 
 **An `i32` refuses a fraction.** That is a variable or a parameter that says it is one, an index, an offset,
 and a kernel that returns one. Drop the fraction with `Math.trunc(x)`: `xs[Math.trunc(n / 2)]`. An argument
@@ -339,7 +339,8 @@ an array too.
 
 ## Four at a time, or two
 
-An `f32x4` is four single-precision numbers handled together, and an `f64x2` is two doubles.
+An `f32x4` is four single-precision numbers handled together, an `f64x2` is two doubles, and an `i32x4` is four whole
+numbers.
 
 | Operation | |
 | --- | --- |
@@ -356,8 +357,22 @@ An `f32x4` is four single-precision numbers handled together, and an `f64x2` is 
 `f64x2_*` has all of these for two, with a `Float64Array`: there element `i` is at `i * 8`. Each lane gives
 what JavaScript gives, to the last bit.
 
-A kernel can take and return an `f32x4`, an `f64x2` or a mask (`mask32x4`, `mask64x2`), such as one that adds up the
-four. Then only other kernels can call it, because JavaScript has no value for them.
+`i32x4_*` is for an `Int32Array`, and has them too, except `div`, `sqrt` and the rounding. Each lane is an `i32`, so it
+wraps round where one does. It has these besides:
+
+| Operation | |
+| --- | --- |
+| `i32x4_and`, `or`, `xor`, `not` | the bits, as `&`, `\|`, `^` and `~` |
+| `i32x4_shl(v, n)`, `shr`, `shru` | as `<<`, `>>` and `>>>`, all four by the same `n` |
+| `f32x4_convert_i32x4(v)` | whole numbers as singles |
+| `i32x4_trunc_sat_f32x4(v)` | singles without their fraction. One that doesn't fit gives the nearest `i32`, and `NaN` gives 0 |
+| `i32x4_reinterpret_f32x4(v)`, `f32x4_reinterpret_i32x4(v)` | the bits of four singles, and back |
+| `i32x4_reinterpret_f64x2(v)`, `f64x2_reinterpret_i32x4(v)` | the bits of two doubles, the low half of each first, and back |
+
+Comparing two `i32x4` gives the same mask as comparing two `f32x4`, so either kind can be selected by it.
+
+A kernel can take and return an `f32x4`, an `f64x2`, an `i32x4` or a mask (`mask32x4`, `mask64x2`), such as one that adds
+up the four. Then only other kernels can call it, because JavaScript has no value for them.
 
 **To list those of the four that are true**, put each in the list and move on only if its bit is 1:
 

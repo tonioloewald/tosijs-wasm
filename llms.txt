@@ -14,6 +14,6 @@
 ## Entries
 
 - `tosijs-wasm` (command): writes `x.wasm.ts` beside each `x.kernels.ts`; `--check` for CI; `--watch -- vite` runs a dev server and writes them again whenever they change
-- `tosijs-wasm/kernel`: types only, for a file of kernels: `i32`, `f32`, `f64`, `Checked`, and the global `f32x4_*` and `f64x2_*`
+- `tosijs-wasm/kernel`: types only, for a file of kernels: `i32`, `f32`, `f64`, `Checked`, and the global `f32x4_*`, `f64x2_*` and `i32x4_*`
 - `tosijs-wasm/check`: `checkKernels`, for a test: runs each `Checked` kernel and the JavaScript it names, and throws where they are too far apart
 - `tosijs-wasm`: `readKernels` (the text of a file of kernels, and a function that opens those it imports), `compileKernels` (kernels to bytes), `writeModule` (kernels to the text of a `.ts` module), `ARRAY_TYPES`, `KernelError`

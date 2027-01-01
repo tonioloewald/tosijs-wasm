@@ -36,7 +36,9 @@ declare global {
   type f32x4 = Lanes<'f32x4'>
   /** Two double-precision numbers, handled together. */
   type f64x2 = Lanes<'f64x2'>
-  /** Four answers, true or false, from comparing two `f32x4`. */
+  /** Four whole numbers of 32 bits, handled together. */
+  type i32x4 = Lanes<'i32x4'>
+  /** Four answers, true or false, from comparing two `f32x4`, or two `i32x4`. */
   type mask32x4 = Lanes<'mask32x4'>
   /** Two answers, true or false, from comparing two `f64x2`. */
   type mask64x2 = Lanes<'mask64x2'>
@@ -145,4 +147,72 @@ declare global {
   function f64x2_any_true(mask: mask64x2): number
   /** A bit for each of the two, 1 where the mask is true. The first is the lowest bit. */
   function f64x2_bitmask(mask: mask64x2): number
+  /** Four copies of a whole number. */
+  function i32x4_splat(x: number): i32x4
+  /** Four elements of `xs`. The offset is in bytes: element `i` is at `i * 4`. */
+  function i32x4_load(xs: Int32Array, offset: number): i32x4
+  /** Puts four elements in `xs`. The offset is in bytes: element `i` is at `i * 4`. */
+  function i32x4_store(xs: Int32Array, offset: number, v: i32x4): void
+  /** One of the four, by a constant number. */
+  function i32x4_extract_lane(v: i32x4, lane: number): number
+  /** `v` with `x` for one of the four, by a constant number. */
+  function i32x4_replace_lane(v: i32x4, lane: number, x: number): i32x4
+  /** `-v`. It wraps round, as an `i32` does. */
+  function i32x4_neg(v: i32x4): i32x4
+  /** `Math.abs` of each. Of -2147483648 it is that again. */
+  function i32x4_abs(v: i32x4): i32x4
+  /** `a + b` of each, and it wraps round, as an `i32` does. */
+  function i32x4_add(a: i32x4, b: i32x4): i32x4
+  /** `a - b` of each, and it wraps round, as an `i32` does. */
+  function i32x4_sub(a: i32x4, b: i32x4): i32x4
+  /** `a * b` of each, and it wraps round, as an `i32` does. */
+  function i32x4_mul(a: i32x4, b: i32x4): i32x4
+  /** `Math.min(a, b)` of each. */
+  function i32x4_min(a: i32x4, b: i32x4): i32x4
+  /** `Math.max(a, b)` of each. */
+  function i32x4_max(a: i32x4, b: i32x4): i32x4
+  /** `a === b` for each. */
+  function i32x4_eq(a: i32x4, b: i32x4): mask32x4
+  /** `a !== b` for each. */
+  function i32x4_ne(a: i32x4, b: i32x4): mask32x4
+  /** `a < b` for each. */
+  function i32x4_lt(a: i32x4, b: i32x4): mask32x4
+  /** `a <= b` for each. */
+  function i32x4_le(a: i32x4, b: i32x4): mask32x4
+  /** `a > b` for each. */
+  function i32x4_gt(a: i32x4, b: i32x4): mask32x4
+  /** `a >= b` for each. */
+  function i32x4_ge(a: i32x4, b: i32x4): mask32x4
+  /** From `a` where the mask is true, from `b` where it isn’t. */
+  function i32x4_select(mask: mask32x4, a: i32x4, b: i32x4): i32x4
+  /** 1 if any of the four is true. */
+  function i32x4_any_true(mask: mask32x4): number
+  /** A bit for each of the four, 1 where the mask is true. The first is the lowest bit. */
+  function i32x4_bitmask(mask: mask32x4): number
+  /** `a & b` of each. */
+  function i32x4_and(a: i32x4, b: i32x4): i32x4
+  /** `a | b` of each. */
+  function i32x4_or(a: i32x4, b: i32x4): i32x4
+  /** `a ^ b` of each. */
+  function i32x4_xor(a: i32x4, b: i32x4): i32x4
+  /** `~v` of each. */
+  function i32x4_not(v: i32x4): i32x4
+  /** `v << n` of each: the same `n` for all four. */
+  function i32x4_shl(v: i32x4, n: number): i32x4
+  /** `v >> n` of each: the same `n` for all four. */
+  function i32x4_shr(v: i32x4, n: number): i32x4
+  /** The bits of `v >>> n` of each: the same `n` for all four. */
+  function i32x4_shru(v: i32x4, n: number): i32x4
+  /** Singles without their fraction. One that doesn't fit gives the nearest that does, and `NaN` gives 0. */
+  function i32x4_trunc_sat_f32x4(v: f32x4): i32x4
+  /** Whole numbers as singles. */
+  function f32x4_convert_i32x4(v: i32x4): f32x4
+  /** The bits of four singles. */
+  function i32x4_reinterpret_f32x4(v: f32x4): i32x4
+  /** The singles that have these bits. */
+  function f32x4_reinterpret_i32x4(v: i32x4): f32x4
+  /** The bits of two doubles, the low half of each first. */
+  function i32x4_reinterpret_f64x2(v: f64x2): i32x4
+  /** The doubles that have these bits, the low half of each first. */
+  function f64x2_reinterpret_i32x4(v: i32x4): f64x2
 }
