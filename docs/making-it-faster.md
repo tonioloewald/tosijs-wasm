@@ -86,6 +86,8 @@ forbids WebAssembly.
 - **Write down what didn't help**, so that the next person doesn't have to find out again.
 
 A page's clock is coarse, so repeat a short call until it takes some milliseconds.
+**Use at least 65,000 different numbers** when the code has an `if`. A processor learns the way through a short list that it meets again and again: an
+`atan2` with three of them took 2.5 ns a number on the same 4,096, and 10 on 65,536.
 
 ## How we do it to our own compiler
 
