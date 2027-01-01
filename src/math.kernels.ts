@@ -1,13 +1,13 @@
 /**
- * What `Math` has and WebAssembly doesn't, for other kernels: `sin`, `cos`, `exp`, `log` and `pow`, of a double,
- * and with a 4 at the end, of four singles together.
+ * What `Math` has and WebAssembly doesn't, for other kernels: `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos`, `exp`,
+ * `log` and `pow`, of a double, and with a 4 at the end, of four singles together. (`atan2x4`, for `atan2`.)
  *
  *     import { sin, sin4 } from 'tosijs-wasm/math.kernels'
  *
  * JavaScript doesn't say how close its own have to be, and engines differ in the last bit, so these have names of their
  * own, and each says how close it is. src/math.test.ts holds them to it.
  *
- * The methods of `sin`, `cos`, `exp`, `log` and `pow`, and their constants, are from FDLIBM, whose notice is:
+ * The methods of those of a double, and their constants, are from FDLIBM, whose notice is:
  *
  *     Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
  *     Developed at SunSoft, a Sun Microsystems, Inc. business.
@@ -52,6 +52,13 @@ function scaled(x: f64, n: i32): f64 {
 
 // ---- sine and cosine
 
+// π / 2 in two parts. The first has 33 bits, so that so many of it are exact
+const HALF_PI_HIGH = 1.5707963267341256
+const HALF_PI_LOW = 6.077100506506192e-11
+
+function asPair(a: f64, b: f64): f64x2 {
+  return f64x2_replace_lane(f64x2_splat(a), 1, b)
+}
 /** Takes `x` from a pair, whose sum is the number: what the first can't hold is in the second. */
 function less(pair: f64x2, x: f64): f64x2 {
   const a = f64x2_extract_lane(pair, 0)
@@ -59,7 +66,7 @@ function less(pair: f64x2, x: f64): f64x2 {
   const b = sum - a
   const rest = f64x2_extract_lane(pair, 1) + (a - (sum - b) - (x + b))
   const all = sum + rest
-  return f64x2_replace_lane(f64x2_splat(all), 1, rest - (all - sum))
+  return asPair(all, rest - (all - sum))
 }
 /** Takes `a * b` from a pair, all of it. */
 function lessProduct(pair: f64x2, a: f64, b: f64): f64x2 {
@@ -103,24 +110,25 @@ function sineOf(r: f64, rest: f64, turns: i32): f64 {
   return turns & 2 ? -one : one
 }
 
-/** The sine of `x` and so many quarter turns more, where `x` is large. */
-function farTurned(x: f64, more: i32): f64 {
+/** How many quarter turns there are in `x`, to the nearest. `NaN` if `x` is too large. */
+function turnsIn(x: f64): f64 {
+  const near = Math.floor(x * 0.6366197723675814 + 0.5)
+  if (Math.abs(x) < 1647099) return near
   // past this a double doesn't tell even and odd numbers apart. (And so for NaN)
   if (!(Math.abs(x) <= 9007199254740992)) return NaN
-  let n = Math.floor(x * 0.6366197723675814 + 0.5)
-  let left = lessTurns(f64x2_replace_lane(f64x2_splat(x), 1, 0), n)
+  let n = near
+  let left = lessTurns(asPair(x, 0), n)
   // `n` is rounded twice, so it can be one off, or two
   while (Math.abs(f64x2_extract_lane(left, 0)) > 0.7853981633974484) {
     const one = f64x2_extract_lane(left, 0) > 0 ? 1 : -1
     n += one
     left = lessTurns(left, one)
   }
-  const turns = Math.trunc(n - 4 * Math.floor(n / 4)) + more
-  return sineOf(f64x2_extract_lane(left, 0), f64x2_extract_lane(left, 1), turns)
+  return n
 }
 
 /**
- * The sine of `x` and so many quarter turns more.
+ * What is left of `x` without `n` quarter turns, as a pair.
  *
  * @license
  * From FDLIBM:
@@ -129,13 +137,11 @@ function farTurned(x: f64, more: i32): f64 {
  * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
  * is preserved.
  */
-function turned(x: f64, more: i32): f64 {
+function leftOf(x: f64, n: f64): f64x2 {
   const size = Math.abs(x)
-  if (!(size < 1647099)) return farTurned(x, more)
-  const n = Math.floor(x * 0.6366197723675814 + 0.5)
-  // π / 2 in parts of 33 bits, so that `n` times one is exact
-  let from = x - n * 1.5707963267341256
-  let part = n * 6.077100506506192e-11
+  if (!(size < 1647099)) return lessTurns(asPair(x, 0), n)
+  let from = x - n * HALF_PI_HIGH
+  let part = n * HALF_PI_LOW
   let r = from - part
   // where little is left of `x`, the next part counts, and then the one after it
   if (Math.abs(r) < size * 0.000015) {
@@ -152,6 +158,25 @@ function turned(x: f64, more: i32): f64 {
       r = from - part
     }
   }
+  return asPair(r, from - r - part)
+}
+
+/** `turned`, where it takes more care. */
+function turnedFar(x: f64, more: i32): f64 {
+  const n = turnsIn(x)
+  if (n !== n) return NaN
+  const left = leftOf(x, n)
+  const turns = Math.trunc(n - 4 * Math.floor(n * 0.25)) + more
+  return sineOf(f64x2_extract_lane(left, 0), f64x2_extract_lane(left, 1), turns)
+}
+/** The sine of `x` and so many quarter turns more. */
+function turned(x: f64, more: i32): f64 {
+  const n = Math.floor(x * 0.6366197723675814 + 0.5)
+  const from = x - n * HALF_PI_HIGH
+  const part = n * HALF_PI_LOW
+  const r = from - part
+  const size = Math.abs(x)
+  if (!(size < 1647099) || Math.abs(r) < size * 1e-7) return turnedFar(x, more)
   return sineOf(r, from - r - part, Math.trunc(n) + more)
 }
 
@@ -166,6 +191,245 @@ export function sin(x: f64): f64 {
 /** The cosine of `x`, in radians: as `sin`. */
 export function cos(x: f64): f64 {
   return turned(x, 1)
+}
+
+/**
+ * The tangent of `r` and `rest` together, from -π / 4 to π / 4, or -1 / that where `odd`.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
+function tangentOf(r: f64, rest: f64, odd: i32): f64 {
+  // Everything is worked out, and then chosen from: a wrong guess at which is needed would cost more.
+  // Near an eighth of a turn it goes by way of what is left to it
+  const wide = Math.abs(r) >= 0.6744
+  const sign = r < 0 ? -1.0 : 1.0
+  const gap =
+    0.7853981633974483 - sign * r + (3.061616997868383e-17 - sign * rest)
+  const x = wide ? gap : r
+  const y = wide ? 0 : rest
+  const z = x * x
+  const w = z * z
+  const odds =
+    0.13333333333320124 +
+    w *
+      (0.021869488294859542 +
+        w *
+          (0.0035920791075913124 +
+            w *
+              (0.0005880412408202641 +
+                w * (0.00007817944429395571 + w * -0.000018558637485527546))))
+  const evens =
+    z *
+    (0.05396825397622605 +
+      w *
+        (0.0088632398235993 +
+          w *
+            (0.0014562094543252903 +
+              w *
+                (0.0002464631348184699 +
+                  w * (0.00007140724913826082 + w * 0.000025907305186363313)))))
+  const s = z * x
+  const more = y + z * (s * (odds + evens) + y) + 0.3333333333333341 * s
+  const t = x + more
+  const one = odd ? -1.0 : 1.0
+  const top = wide ? t * t : -1
+  const q = top / (wide ? t + one : t)
+  const last = sign * (one - 2 * (x - (q - more)))
+  // -1 / t alone would be two bits off
+  const t1 = first(t)
+  const q1 = first(q)
+  const inverse = q1 + q * (1 + q1 * t1 + q1 * (more - (t1 - x)))
+  const some = odd ? inverse : t
+  return wide ? last : some
+}
+
+/** `tan`, where it takes more care. */
+function tanFar(x: f64): f64 {
+  const n = turnsIn(x)
+  if (n !== n) return NaN
+  const left = leftOf(x, n)
+  const odd = n - 2 * Math.floor(n * 0.5) !== 0
+  return tangentOf(
+    f64x2_extract_lane(left, 0),
+    f64x2_extract_lane(left, 1),
+    odd ? 1 : 0
+  )
+}
+/** The tangent of `x`, in radians, within one of the last bit. `NaN` beyond 2 ** 53, as `sin`. */
+export function tan(x: f64): f64 {
+  const n = Math.floor(x * 0.6366197723675814 + 0.5)
+  const from = x - n * HALF_PI_HIGH
+  const part = n * HALF_PI_LOW
+  const r = from - part
+  const size = Math.abs(x)
+  if (!(size < 1647099) || Math.abs(r) < size * 1e-7) return tanFar(x)
+  return tangentOf(r, from - r - part, Math.trunc(n) & 1)
+}
+
+// ---- and back to the angle
+
+/**
+ * The angle from 0 to π / 2 whose tangent is `up / along`. Neither is less than 0, and `along` is not Infinity.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
+function angleOf(up: f64, along: f64): f64 {
+  // from an angle near it, whose tangent is 0, 0.5, 1, 1.5 or Infinity. Without a branch, as in `tangentOf`
+  const a = up >= 0.4375 * along
+  const b = up >= 0.6875 * along
+  const c = up >= 1.1875 * along
+  const far = up >= 2.4375 * along
+  let slope = a ? 0.5 : 0.0
+  slope = b ? 1 : slope
+  slope = c ? 1.5 : slope
+  const top = far ? -along : up - slope * along
+  const t = top / (far ? up : along + slope * up)
+  // that angle, and what its double lacks
+  let angle = a ? 0.4636476090008061 : 0.0
+  angle = b ? 0.7853981633974483 : angle
+  angle = c ? 0.982793723247329 : angle
+  angle = far ? 1.5707963267948966 : angle
+  let rest = a ? 2.2698777452961687e-17 : 0.0
+  rest = b ? 3.061616997868383e-17 : rest
+  rest = c ? 1.3903311031230998e-17 : rest
+  rest = far ? 6.123233995736766e-17 : rest
+  const z = t * t
+  const w = z * z
+  const evens =
+    z *
+    (0.3333333333333293 +
+      w *
+        (0.14285714272503466 +
+          w *
+            (0.09090887133436507 +
+              w *
+                (0.06661073137387531 +
+                  w * (0.049768779946159324 + w * 0.016285820115365782)))))
+  const odds =
+    w *
+    (-0.19999999999876483 +
+      w *
+        (-0.11111110405462356 +
+          w *
+            (-0.0769187620504483 +
+              w * (-0.058335701337905735 + w * -0.036531572744216916))))
+  return angle - (t * (evens + odds) - rest - t)
+}
+
+/** The angle whose tangent is `x`, within one of the last bit. */
+export function atan(x: f64): f64 {
+  const angle = angleOf(Math.abs(x), 1)
+  return high(x) < 0 ? -angle : angle
+}
+
+/** The angle of the point `x`, `y`, from -π to π, within 1.6 of the last bit. `y` is first, as for `Math.atan2`. */
+export function atan2(y: f64, x: f64): f64 {
+  let up = Math.abs(y)
+  let along = Math.abs(x)
+  const most = Math.max(up, along)
+  if (!(most < 1e300 && most > 1e-290)) {
+    if (most === Infinity) {
+      up = up === most ? 1 : 0
+      along = along === most ? 1 : 0
+    } else {
+      // to where a product is a number, and has all its digits
+      const by = most < 1 ? 1.2676506002282294e30 : 7.888609052210118e-31
+      up *= by
+      along = most === 0 ? 1 : along * by
+    }
+  }
+  const angle = angleOf(up, along)
+  const left = 3.141592653589793 - (angle - 1.2246467991473532e-16)
+  const turned = high(x) < 0 ? left : angle
+  return high(y) < 0 ? -turned : turned
+}
+
+/**
+ * What `asin(s) / s` has more than 1, for a square of up to a quarter.
+ *
+ * @license
+ * From FDLIBM:
+ * Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice
+ * is preserved.
+ */
+function arcMore(z: f64): f64 {
+  return (
+    (z *
+      (0.16666666666666666 +
+        z *
+          (-0.3255658186224009 +
+            z *
+              (0.20121253213486293 +
+                z *
+                  (-0.04005553450067941 +
+                    z *
+                      (0.0007915349942898145 +
+                        z * 0.00003479331075960212)))))) /
+    (1 +
+      z *
+        (-2.403394911734414 +
+          z *
+            (2.0209457602335057 +
+              z * (-0.6882839716054533 + z * 0.07703815055590194))))
+  )
+}
+/** The root of `z`: what its first 21 bits leave out. */
+function rootRest(z: f64, root: f64, start: f64): f64 {
+  return (z - start * start) / (root + start)
+}
+
+/** The angle whose sine is `x`, within one of the last bit. `NaN` past 1. */
+export function asin(x: f64): f64 {
+  const size = Math.abs(x)
+  const half = (1 - size) * 0.5
+  const s = Math.sqrt(half)
+  let angle = 0.0
+  if (size >= 0.975) {
+    const all = s + s * arcMore(half)
+    angle = 1.5707963267948966 - (2 * all - 6.123233995736766e-17)
+  } else {
+    // from half of what is left to a quarter turn, or as it is. Without a branch, as in `tangentOf`
+    const far = size >= 0.5
+    const square = size * size
+    const more = arcMore(far ? half : square)
+    const near = size + size * more
+    const start = first(s)
+    const rest = 6.123233995736766e-17 - 2 * rootRest(half, s, start)
+    const p = 2 * s * more - rest
+    const all = 0.7853981633974483 - (p - (0.7853981633974483 - 2 * start))
+    angle = far ? all : near
+  }
+  return high(x) < 0 ? -angle : angle
+}
+
+/** The angle whose cosine is `x`, from 0 to π, within one of the last bit. `NaN` past 1. */
+export function acos(x: f64): f64 {
+  if (x === 1) return 0
+  // as in `asin`
+  const size = Math.abs(x)
+  const far = size >= 0.5
+  const half = (1 - size) * 0.5
+  const square = size * size
+  const more = arcMore(far ? half : square)
+  const near = 1.5707963267948966 - (x - (6.123233995736766e-17 - x * more))
+  const s = Math.sqrt(half)
+  const start = first(s)
+  const right = 2 * (start + (more * s + rootRest(half, s, start)))
+  const left = 3.141592653589793 - 2 * (s + (more * s - 6.123233995736766e-17))
+  const some = x < 0 ? left : right
+  return far ? some : near
 }
 
 // ---- powers
@@ -272,7 +536,7 @@ function log2Of(size: f64): f64x2 {
   const c1 = 0.9617967009544373 * b1
   const c2 = -7.028461650952758e-9 * b1 + b2 * 0.9617966939259756
   const sum = first(c1 + c2 + n)
-  return f64x2_replace_lane(f64x2_splat(sum), 1, c2 - (sum - n - c1))
+  return asPair(sum, c2 - (sum - n - c1))
 }
 
 /** `x` to the power `y`, within one of the last bit. What `Math.pow` makes of 0, `Infinity` and `NaN`, this does. */
@@ -386,6 +650,145 @@ export function cos4(v: f32x4): f32x4 {
   const k = f32x4_floor(f32x4_mul(size, f32x4_splat(0.3183098861837907)))
   const turns = i32x4_add(i32x4_trunc_sat_f32x4(k), i32x4_splat(1))
   return sineLess(size, f32x4_add(k, f32x4_splat(0.5)), turns)
+}
+
+const SIGN = -2147483648
+
+function signOf(v: f32x4): i32x4 {
+  return i32x4_and(i32x4_reinterpret_f32x4(v), i32x4_splat(SIGN))
+}
+function signWhere(mask: mask32x4): i32x4 {
+  return i32x4_select(mask, i32x4_splat(SIGN), i32x4_splat(0))
+}
+/** Whether it is less than 0, or -0. */
+function isLeft(v: f32x4): mask32x4 {
+  return i32x4_lt(i32x4_reinterpret_f32x4(v), i32x4_splat(0))
+}
+/** The other way up where `signs` has its top bit. */
+function flipped(v: f32x4, signs: i32x4): f32x4 {
+  return f32x4_reinterpret_i32x4(i32x4_xor(i32x4_reinterpret_f32x4(v), signs))
+}
+
+/** The tangent of each, in radians, within 0.0000003 of its size. `NaN` beyond 102900, as `sin4`. */
+export function tan4(v: f32x4): f32x4 {
+  const size = f32x4_abs(v)
+  const k = f32x4_nearest(f32x4_mul(size, f32x4_splat(0.6366197723675814)))
+  // π / 2 in parts of 8 bits, and two parts more than a sine needs: near the end of a turn all that counts is what is left
+  let r = f32x4_sub(size, f32x4_mul(k, f32x4_splat(1.5703125)))
+  r = f32x4_sub(r, f32x4_mul(k, f32x4_splat(0.000484466552734375)))
+  r = f32x4_sub(r, f32x4_mul(k, f32x4_splat(-6.407499313354492e-7)))
+  r = f32x4_sub(r, f32x4_mul(k, f32x4_splat(9.89530235528946e-10)))
+  r = f32x4_sub(r, f32x4_mul(k, f32x4_splat(2.5579538487363607e-12)))
+  r = f32x4_sub(r, f32x4_mul(k, f32x4_splat(5.390302953474238e-15)))
+  const z = f32x4_mul(r, r)
+  let t = f32x4_splat(0.009386650389875309)
+  t = f32x4_add(f32x4_splat(0.003117838073760796), f32x4_mul(z, t))
+  t = f32x4_add(f32x4_splat(0.02443141687546069), f32x4_mul(z, t))
+  t = f32x4_add(f32x4_splat(0.053410927333465176), f32x4_mul(z, t))
+  t = f32x4_add(f32x4_splat(0.1333880359914903), f32x4_mul(z, t))
+  t = f32x4_add(f32x4_splat(0.3333315669639144), f32x4_mul(z, t))
+  t = f32x4_add(r, f32x4_mul(f32x4_mul(r, z), t))
+  // after an odd number of quarter turns it is -1 / t
+  const turns = i32x4_shl(i32x4_trunc_sat_f32x4(k), 31)
+  const odd = i32x4_lt(turns, i32x4_splat(0))
+  const over = f32x4_select(odd, f32x4_splat(-1), t)
+  t = f32x4_div(over, f32x4_select(odd, t, f32x4_splat(1)))
+  const fits = f32x4_le(size, f32x4_splat(102900))
+  return f32x4_select(fits, flipped(t, signOf(v)), f32x4_splat(NaN))
+}
+
+/** `base`, which is 0, π / 2 or π, and `r` more. */
+function from(base: f32x4, r: f32x4): f32x4 {
+  // with what a single leaves out of π
+  return f32x4_add(
+    base,
+    f32x4_add(r, f32x4_mul(base, f32x4_splat(-2.7827534e-8)))
+  )
+}
+
+/** The angle of the point `x`, `y` of each, from -π to π, within 0.00000025. `y` is first, as for `Math.atan2`. */
+export function atan2x4(y: f32x4, x: f32x4): f32x4 {
+  const up = f32x4_abs(y)
+  const along = f32x4_abs(x)
+  const least = f32x4_min(up, along)
+  // two zeros, and two of Infinity, have no quotient. (The least a single holds changes nothing but a 0)
+  const most = f32x4_max(f32x4_max(up, along), f32x4_splat(1e-45))
+  const q = f32x4_select(
+    f32x4_eq(least, most),
+    f32x4_splat(1),
+    f32x4_div(least, most)
+  )
+  const z = f32x4_mul(q, q)
+  let r = f32x4_splat(0.0029206929395982724)
+  r = f32x4_add(f32x4_splat(-0.01636793073785565), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.04321186505898802), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(-0.07552214623273698), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.10666004783992826), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(-0.14211055336564535), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.19993772837078602), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(-0.33333152736075944), f32x4_mul(z, r))
+  r = f32x4_add(q, f32x4_mul(f32x4_mul(q, z), r))
+  const steep = f32x4_gt(up, along)
+  const left = isLeft(x)
+  const base = f32x4_select(
+    steep,
+    f32x4_splat(1.5707963267948966),
+    f32x4_select(left, f32x4_splat(3.141592653589793), f32x4_splat(0))
+  )
+  const back = i32x4_xor(signWhere(steep), signOf(x))
+  return flipped(from(base, flipped(r, back)), signOf(y))
+}
+
+/** The angle whose tangent is each, within 0.00000015. */
+export function atan4(v: f32x4): f32x4 {
+  return atan2x4(v, f32x4_splat(1))
+}
+
+/** The angle whose sine is `s`, up to 0.71. `z` is its square. */
+function arc(s: f32x4, z: f32x4): f32x4 {
+  let r = f32x4_splat(0.0421663088122527)
+  r = f32x4_add(f32x4_splat(0.02417951451173459), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.045470375980589825), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.07495297643052824), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.16666752482010375), f32x4_mul(z, r))
+  return f32x4_add(s, f32x4_mul(f32x4_mul(s, z), r))
+}
+/** Half of what `size` lacks of 1: the square of the sine of half the angle. */
+function halfway(size: f32x4): f32x4 {
+  return f32x4_mul(f32x4_sub(f32x4_splat(1), size), f32x4_splat(0.5))
+}
+
+/** The angle whose sine is each, within 0.00000015. `NaN` past 1. */
+export function asin4(v: f32x4): f32x4 {
+  const size = f32x4_abs(v)
+  const far = f32x4_gt(size, f32x4_splat(0.5))
+  const z = f32x4_select(far, halfway(size), f32x4_mul(size, size))
+  const r = arc(f32x4_select(far, f32x4_sqrt(z), size), z)
+  const rest = from(
+    f32x4_splat(1.5707963267948966),
+    f32x4_mul(r, f32x4_splat(-2))
+  )
+  return flipped(f32x4_select(far, rest, r), signOf(v))
+}
+
+/** The angle whose cosine is each, from 0 to π, within 0.00000025. `NaN` past 1. */
+export function acos4(v: f32x4): f32x4 {
+  const size = f32x4_abs(v)
+  const far = f32x4_gt(size, f32x4_splat(0.5))
+  const z = f32x4_select(far, halfway(size), f32x4_mul(size, size))
+  const r = arc(f32x4_select(far, f32x4_sqrt(z), size), z)
+  const left = isLeft(v)
+  const base = f32x4_select(
+    far,
+    f32x4_select(left, f32x4_splat(3.141592653589793), f32x4_splat(0)),
+    f32x4_splat(1.5707963267948966)
+  )
+  const more = f32x4_select(far, f32x4_add(r, r), r)
+  const back = i32x4_xor(
+    signWhere(far),
+    i32x4_xor(signOf(v), i32x4_splat(SIGN))
+  )
+  return from(base, flipped(more, back))
 }
 
 /** e to the power of each, within 1.1 of the last bit of a single. */
@@ -654,4 +1057,27 @@ export function quickLog4(v: f32x4): f32x4 {
 export function quickPow4(x: f32x4, y: f32x4): f32x4 {
   const result = quickTwoTo(f32x4_mul(y, quickLog2(x)))
   return f32x4_select(f32x4_eq(y, f32x4_splat(0)), f32x4_splat(1), result)
+}
+
+/**
+ * `atan2x4` in two thirds of the time, within 0.000005. It takes -0 for 0, and two of `Infinity` give `NaN`.
+ */
+export function quickAtan2x4(y: f32x4, x: f32x4): f32x4 {
+  const up = f32x4_abs(y)
+  const along = f32x4_abs(x)
+  // the least a single holds changes nothing but a 0
+  const most = f32x4_max(f32x4_max(up, along), f32x4_splat(1e-45))
+  const q = f32x4_div(f32x4_min(up, along), most)
+  const z = f32x4_mul(q, q)
+  let r = f32x4_splat(-0.013955098923701253)
+  r = f32x4_add(f32x4_splat(0.05877025015318057), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(-0.12251500931260371), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(0.19618309286637894), f32x4_mul(z, r))
+  r = f32x4_add(f32x4_splat(-0.3330890002511158), f32x4_mul(z, r))
+  r = f32x4_add(q, f32x4_mul(f32x4_mul(q, z), r))
+  const steep = f32x4_sub(f32x4_splat(1.5707963267948966), r)
+  r = f32x4_select(f32x4_gt(up, along), steep, r)
+  const left = f32x4_sub(f32x4_splat(3.141592653589793), r)
+  r = f32x4_select(f32x4_lt(x, f32x4_splat(0)), left, r)
+  return flipped(r, signOf(y))
 }

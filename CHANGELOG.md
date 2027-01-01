@@ -2,6 +2,14 @@
 
 # Changelog
 
+## Unreleased
+
+- **Tangent, and from a sine, a cosine, a tangent or a point to its angle**: `tan`, `asin`, `acos`, `atan` and `atan2` in
+  `tosijs-wasm/math.kernels`, and `tan4`, `asin4`, `acos4`, `atan4` and `atan2x4` for four singles, which are 5 to 11 times faster than `Math`.
+  `quickAtan2x4` is less close, in two thirds of the time. See [Math functions](https://wasm.tosijs.net/math/), which also has an
+  `atan2`, an arc cosine and a tangent for JavaScript, two to four times faster than `Math`'s where singles are enough.
+- **`sin` and `cos` of one double are a tenth faster.** They are as close as before. Past 100, one answer in 40,000 or fewer differs from that of 0.4.0, in its last bit.
+
 ## [0.4.0] - 2027-01-01
 
 A library for kernels to import, and faster kernels. **Run `tosijs-wasm` again after the upgrade:** the modules it writes have

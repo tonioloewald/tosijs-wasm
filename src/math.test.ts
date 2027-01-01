@@ -6,13 +6,19 @@ import { loadWith } from './kernels.probe'
 import { readKernels, writeModule } from './index'
 import { opener } from './open'
 
-const ONE = ['sin', 'cos', 'exp', 'log'] as const
+const TURNS = ['sin', 'cos', 'tan']
+const ANGLES = ['atan', 'asin', 'acos']
+const ONE = [...TURNS, ...ANGLES, 'exp', 'log'] as const
+const TWO = ['pow', 'atan2'] as const
+const MATH = Math as any as Record<string, (...xs: number[]) => number>
 const QUICK = ['quickSin', 'quickCos', 'quickExp', 'quickLog'] as const
 const open = opener(join(import.meta.dir, '..'))
 const read = (text: string) => readKernels(text, 'src/use.kernels.ts', open)
-const names = [...ONE, 'pow']
-  .flatMap((name) => [name, name + '4'])
-  .concat([...QUICK, 'quickPow'].map((name) => name + '4'))
+/** Of four: `sin4`, and `atan2x4`, because `atan24` would be read as 24. */
+const of4 = (name: string) => name + (name.endsWith('2') ? 'x4' : '4')
+const names = [...ONE, ...TWO]
+  .flatMap((name: string) => [name, of4(name)])
+  .concat([...QUICK, 'quickPow', 'quickAtan2'].map(of4))
 
 let m: any
 beforeAll(async () => {
@@ -29,14 +35,17 @@ export function ${f}_four(xs: Float32Array, out: Float32Array, n: i32): void {
   for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, ${f}4(f32x4_load(xs, i * 4))) }`
       )
       .join('') +
-    `
-export function pow_each(xs: Float64Array, ys: Float64Array, out: Float64Array, n: i32): void { for (let i = 0; i < n; i++) out[i] = pow(xs[i], ys[i]) }
-` +
-    ['pow', 'quickPow']
+    TWO.map(
+      (f) => `
+export function ${f}_each(xs: Float64Array, ys: Float64Array, out: Float64Array, n: i32): void { for (let i = 0; i < n; i++) out[i] = ${f}(xs[i], ys[i]) }`
+    ).join('') +
+    [...TWO, 'quickPow', 'quickAtan2']
       .map(
         (f) => `
 export function ${f}_four(xs: Float32Array, ys: Float32Array, out: Float32Array, n: i32): void {
-  for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, ${f}4(f32x4_load(xs, i * 4), f32x4_load(ys, i * 4))) }`
+  for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, ${of4(
+    f
+  )}(f32x4_load(xs, i * 4), f32x4_load(ys, i * 4))) }`
       )
       .join('')
   const { kernels, options } = read(text)
@@ -86,7 +95,13 @@ it('the exact answers it is compared with are right', () => {
   expect(off('log', Math.LN2, 2)).toBeLessThan(0.5)
   expect(off('pow', Math.SQRT2, 2, 0.5)).toBeLessThan(0.5)
   expect(off('pow', 1024, 2, 10)).toBe(0)
-  expect(Object.keys(exact)).toEqual([...ONE, 'pow'])
+  expect(off('tan', 1.5574077246549023, 1)).toBeLessThan(0.5)
+  expect(off('tan', 1.5574077246549025, 1)).toBeGreaterThan(0.5)
+  expect(off('atan', Math.PI / 4, 1)).toBeLessThan(0.5)
+  expect(off('asin', Math.PI / 6, 0.5)).toBeLessThan(1)
+  expect(off('acos', Math.PI, -1)).toBeLessThan(0.5)
+  expect(off('atan2', (-3 * Math.PI) / 4, -2, -2)).toBeLessThan(0.5)
+  expect(Object.keys(exact).sort()).toEqual([...ONE, ...TWO].sort())
 })
 
 describe('of a double', () => {
@@ -103,12 +118,17 @@ describe('of a double', () => {
     expect(worst[0], `${name}(${worst.slice(1)})`).toBeLessThan(most)
   }
 
-  it('sin and cos are within 0.8 of the last bit, up to 2 ** 53', () => {
+  it('sin and cos are within 0.8 of the last bit, and tan within 0.9, up to 2 ** 53', () => {
     // where a quarter turn ends, nothing is left of the number but what it lost
     const ends = numbers(
       () => Math.floor(2 ** (random() * 52)) * (Math.PI / 2),
       1000
     )
+    // and where the first two parts of a quarter turn are no longer enough
+    const border = numbers(() => {
+      const end = Math.round(2 ** (random() * 20)) * (Math.PI / 2)
+      return end * (1 + (random() < 0.5 ? -1 : 1) * 1e-7 * (0.5 + random()))
+    }, 1000)
     const known = [
       1647099,
       1647098.9,
@@ -117,12 +137,13 @@ describe('of a double', () => {
       355,
       ...quarterTurns(),
     ]
-    for (const name of ['sin', 'cos'])
+    for (const name of TURNS)
       for (const xs of [
         numbers(upTo(-30, 2)),
         numbers(upTo(2, 21)),
         numbers(upTo(20, 53)),
         ends,
+        border,
         known,
       ])
         near(
@@ -130,8 +151,38 @@ describe('of a double', () => {
           name === 'cos'
             ? xs.filter((x) => Math.abs(x) > 1e-99)
             : xs.filter((x) => Math.abs(x) > 1e-20),
-          0.8
+          name === 'tan' ? 0.9 : 0.8
         )
+  })
+
+  it('atan, asin and acos are within 0.95, and atan2 within 1.6', () => {
+    const close = (ends: number[]) => () =>
+      ends[Math.floor(random() * ends.length)] * (1 + upTo(-50, -6)())
+    const steps = [0.4375, 0.6875, 1, 1.1875, 2.4375].flatMap((x) => [x, -x])
+    for (const make of [upTo(-30, 30), () => random() * 8 - 4, close(steps)])
+      near('atan', numbers(make), 0.95)
+    for (const name of ['asin', 'acos'])
+      for (const make of [
+        () => random() * 2 - 1,
+        upTo(-30, 0),
+        () => (random() < 0.5 ? -1 : 1) * (1 - 2 ** (random() * -52)),
+        close([0.5, -0.5, 0.975, -0.975]),
+      ])
+        near(
+          name,
+          numbers(make).filter((x) => Math.abs(x) < 1),
+          0.95
+        )
+    for (const make of [
+      upTo(-2, 2),
+      upTo(-20, 20),
+      upTo(-600, 600),
+      // where a product would be Infinity, or lose digits
+      upTo(990, 1023.9),
+      upTo(-1074, -950),
+      close(steps),
+    ])
+      near('atan2', numbers(make), 1.6, numbers(make))
   })
 
   it('exp, log and pow are within 0.9', () => {
@@ -216,16 +267,23 @@ describe('of 0, Infinity, NaN and their like', () => {
 
   it('each gives what Math gives', () => {
     for (const name of ONE) {
-      const trig = name === 'sin' || name === 'cos'
+      const trig = TURNS.includes(name)
       const xs = SPECIAL.filter(
         (x) => !(trig && Math.abs(x) > 1e5 && x !== Infinity)
       )
       const [ones, fours] = [each(name, xs), four(name, xs)]
       xs.forEach((x, i) => {
-        same(ones[i], Math[name](x), 3e-16, `${name}(${x})`)
+        // (an engine's own tangent can be three bits off)
+        same(
+          ones[i],
+          MATH[name](x),
+          name === 'tan' ? 8e-16 : 3e-16,
+          `${name}(${x})`
+        )
         const single = Math.fround(x)
-        const want = Math.fround(Math[name](single))
-        same(fours[i], want, trig ? 3e-7 : 1.3e-7, `${name}4(${x})`)
+        const want = Math.fround(MATH[name](single))
+        const most = trig || ANGLES.includes(name) ? 4e-7 : 1.3e-7
+        same(fours[i], want, most, `${name}4(${x})`)
       })
     }
     expect(each('exp', [1, 0, 710, -746, 709.7])).toEqual([
@@ -251,8 +309,29 @@ describe('of 0, Infinity, NaN and their like', () => {
     })
   })
 
-  it('sin and cos are NaN past their range, and never a wrong number', () => {
-    for (const name of ['sin', 'cos']) {
+  it('atan2 too, in every direction, with both zeros and both of Infinity', () => {
+    const all = [...SPECIAL, 1e-300, -1e-300, 5e-324, 1.7e308, -1.7e308]
+    const xs = all.flatMap((x) => all.map(() => x))
+    const ys = all.flatMap(() => all)
+    const [ones, fours] = [each('atan2', xs, ys), four('atan2', xs, ys)]
+    const quick = four('quickAtan2', xs, ys)
+    xs.forEach((y, i) => {
+      const x = ys[i]
+      same(ones[i], Math.atan2(y, x), 5e-16, `atan2(${y}, ${x})`)
+      const [y1, x1] = [y, x].map(Math.fround)
+      const want = Math.fround(Math.atan2(y1, x1))
+      same(fours[i], want, 2.5e-7, `atan2x4(${y}, ${x})`)
+      // what its comment leaves out
+      const ends = Math.abs(x1) === Infinity && Math.abs(y1) === Infinity
+      const quickly = ends ? NaN : Object.is(x1, -0) && y1 === 0 ? y1 : want
+      const off = Math.abs(quick[i] - quickly)
+      if (!Object.is(quick[i], quickly) && !(off < 5e-6))
+        expect(quick[i], `quickAtan2x4(${y}, ${x})`).toBe(quickly)
+    })
+  })
+
+  it('sin, cos and tan are NaN past their range, and never a wrong number', () => {
+    for (const name of TURNS) {
       expect(each(name, [9007199254740994, -1e300])).toEqual([NaN, NaN])
       expect(four(name, [102901, -1e30])).toEqual([NaN, NaN])
     }
@@ -284,16 +363,59 @@ describe('of four singles', () => {
     }
   })
 
-  it('exp4, log4 and pow4 are within 1.1 of the last bit', () => {
-    const near = (name: string, xs: number[], ys?: number[]) => {
-      const out = four(name, xs, ys)
-      xs.forEach((x, i) => {
-        if (!(Math.abs(out[i]) < Infinity) || x === 0) return
-        const far = off(name, out[i], x, ys?.[i], SINGLE)
-        if (far >= 1.1)
-          expect(far, `${name}4(${x}, ${ys?.[i]})`).toBeLessThan(1.1)
+  const near = (name: string, xs: number[], ys?: number[], most = 1.1) => {
+    const out = four(name, xs, ys)
+    xs.forEach((x, i) => {
+      if (!(Math.abs(out[i]) < Infinity) || x === 0) return
+      const far = off(name, out[i], x, ys?.[i], SINGLE)
+      if (far >= most)
+        expect(far, `${of4(name)}(${x}, ${ys?.[i]})`).toBeLessThan(most)
+    })
+  }
+
+  it('atan4, atan2x4, asin4 and acos4 are as close as they say, and tan4', () => {
+    const fit = (top: number) => () => Math.fround((random() * 2 - 1) * top)
+    const ends = [0.5, 0.50042331, 0.54502, 0.52060401, 1].flatMap((x) => [
+      x,
+      -x,
+    ])
+    const arcs = numbers(fit(1), 20000).concat(ends.map(Math.fround))
+    const all = numbers(any, 20000).filter((x) => Math.abs(x) < Infinity)
+    const wide = all.concat(numbers(fit(4), 20000))
+    const turned = wide.map((_, i) => wide[(i * 7 + 1) % wide.length])
+    const apart = (name: string, xs: number[], most: number, ys?: number[]) =>
+      four(name, xs, ys).forEach((x, i) => {
+        const far = Math.abs(x - MATH[name](xs[i], ys?.[i] as number))
+        if (!(far < most))
+          expect(far, `${of4(name)}(${xs[i]}, ${ys?.[i]})`).toBeLessThan(most)
       })
-    }
+    apart('asin', arcs, 1.5e-7)
+    apart('acos', arcs, 2.5e-7)
+    apart('atan', wide, 1.5e-7)
+    apart('atan2', wide, 2.5e-7, turned)
+    // of a small angle too
+    const small = numbers(() => Math.fround(upTo(-60, 0)()), 1000)
+    for (const name of ['asin', 'atan']) near(name, small, undefined, 2.5)
+    near(
+      'atan2',
+      small,
+      small.map(() => 1),
+      2.5
+    )
+    near('acos', arcs.slice(0, 1000), undefined, 2.5)
+
+    const angles = numbers(fit(102900), 20000)
+      .concat(numbers(fit(10), 20000), small)
+      // the worst there are, and others where a quarter turn ends
+      .concat(86999.625, 52516.43359375, 11, 22, 33, 355, 710, 51819.02, 102573)
+      .map(Math.fround)
+    four('tan', angles).forEach((x, i) => {
+      const far = Math.abs(x / Math.tan(angles[i]) - 1)
+      if (!(far < 3e-7)) expect(far, `tan4(${angles[i]})`).toBeLessThan(3e-7)
+    })
+  })
+
+  it('exp4, log4 and pow4 are within 1.1 of the last bit', () => {
     near(
       'exp',
       numbers(() => Math.fround(random() * 191 - 103))
@@ -372,6 +494,13 @@ describe('of four singles, sooner', () => {
     }
   })
 
+  it('quickAtan2x4 is within 0.000005', () => {
+    const make = () => Math.fround(upTo(-20, 20)())
+    const [ys, xs] = [numbers(make, 40000), numbers(make, 40000)]
+    const right = ys.map((y, i) => Math.atan2(y, xs[i]))
+    expect(worst(four('quickAtan2', ys, xs), right)).toBeLessThan(5e-6)
+  })
+
   it('at the ends of what a single holds', () => {
     // powers of 2 are exact
     const ys = [127, 128, 128.01, 1000, -126, -126.01, -127, -1000]
@@ -429,9 +558,9 @@ it('a module with a method of FDLIBM has its notice, and no other module', () =>
       `import { ${name} } from './math.kernels'\nexport function use(a: Float32Array): f64 {\n` +
         (/4$/.test(name)
           ? `  f32x4_store(a, 0, ${name}(f32x4_load(a, 0)${
-              /ow4$/.test(name) ? ', f32x4_load(a, 16)' : ''
+              /ow4$|2x4$/.test(name) ? ', f32x4_load(a, 16)' : ''
             }))\n  return 0\n}`
-          : `  return ${name}(a[0]${name === 'pow' ? ', 2' : ''})\n}`)
+          : `  return ${name}(a[0]${/pow|2$/.test(name) ? ', 2' : ''})\n}`)
     )
     const text = writeModule(kernels, options)
     expect(text.split('Sun Microsystems, Inc. All').length - 1, name).toBe(
@@ -461,6 +590,11 @@ it('a kernel that says Math.sin is told where to get it', () => {
     expect(why(power)).toMatch(
       /has no `\*\*=?`, .*`import { pow } from 'tosijs-wasm\/math.kernels'`, and `pow\(…\)`/
     )
-  expect(why('return Math.tan(x)')).toMatch(/WebAssembly has no `Math\.tan`/)
+  expect(why('return Math.atan2(x, 1)')).toContain('import { atan2 }')
+  const both = 'Math.atan2(f32x4_load(v, 0), f32x4_load(v, 16))'
+  expect(why(`const s = ${both}; return 1`)).toContain('import { atan2x4 }')
+  // it names nothing that isn't there
+  for (const name of [...ONE, ...TWO]) expect(names).toContain(name)
+  expect(why('return Math.sinh(x)')).toMatch(/WebAssembly has no `Math\.sinh`/)
   expect(why('return Math.sine(x)')).toMatch(/there is no `Math\.sine`/)
 })

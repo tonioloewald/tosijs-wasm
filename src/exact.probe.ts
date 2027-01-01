@@ -1,5 +1,5 @@
 /**
- * Sine, cosine, exp, log and power with 320 bits after the point, in whole numbers, to say how far off an answer is.
+ * Sine, cosine and tangent and their inverses, exp, log and power with 320 bits after the point, in whole numbers, to say how far off an answer is.
  * `Math`'s own are off by up to a bit as well, and by another bit in another engine. For the tests: it isn't shipped.
  */
 const P = 320n
@@ -76,6 +76,50 @@ function sine(x: bigint): bigint {
   for (let k = 2n; term; k += 2n) sum += term = -times(term, z) / (k * (k + 1n))
   return turns % 2n ? -sum : sum
 }
+const root = (n: bigint): bigint => {
+  if (n < 2n) return n
+  let x = 1n << (BigInt(n.toString(2).length + 1) / 2n)
+  for (;;) {
+    const next = (x + n / x) / 2n
+    if (next >= x) return x
+    x = next
+  }
+}
+/** The angle of a direction, whose two parts are in the same units, whatever those are. */
+function angleOf(y: bigint, x: bigint): Exact {
+  if (y < 0n) {
+    const [value, scale] = angleOf(-y, x)
+    return [-value, scale]
+  }
+  if (x <= 0n) {
+    const [value, scale] = angleOf(-x, y)
+    return [PI / 2n + shift(value, scale), 0n]
+  }
+  if (y > x) {
+    const [value, scale] = angleOf(x, y)
+    return [PI / 2n - shift(value, scale), 0n]
+  }
+  // so small that it is its own tangent, to 200 bits
+  const gap = BigInt(x.toString(2).length - y.toString(2).length)
+  if (gap > 100n) return [(y << (P + gap)) / x, -gap]
+  let t = (y << P) / x
+  // half the angle, four times
+  for (let k = 0; k < 4; k++) t = (t << P) / (ONE + root((ONE << P) + t * t))
+  const z = times(t, t)
+  let term = t
+  let sum = t
+  for (let k = 3n; term; k += 2n) sum += (term = -times(term, z)) / k
+  return [16n * sum, 0n]
+}
+/** Two doubles in the same units. */
+function together(y: number, x: number): [bigint, bigint] {
+  const [[a, d], [b, e]] = [parts(y), parts(x)]
+  const least = d < e ? d : e
+  return [a << (d - least), b << (e - least)]
+}
+/** The other side of a right angle whose longest side is 1. */
+const side = (x: bigint) => root((ONE << P) - x * x)
+
 function expOf(x: bigint): Exact {
   const k = near(x, LN2)
   const r = x - k * LN2
@@ -99,6 +143,11 @@ function logOf(x: number): bigint {
 export const exact: Record<string, (x: number, y: number) => Exact> = {
   sin: (x) => [sine(fixed(x)), 0n],
   cos: (x) => [sine(fixed(x) + PI / 2n), 0n],
+  tan: (x) => [(sine(fixed(x)) << P) / sine(fixed(x) + PI / 2n), 0n],
+  atan: (x) => angleOf(...together(x, 1)),
+  atan2: (y, x) => angleOf(...together(y, x)),
+  asin: (x) => angleOf(fixed(x), side(fixed(x))),
+  acos: (x) => angleOf(side(fixed(x)), fixed(x)),
   exp: (x) => expOf(fixed(x)),
   log: (x) => [logOf(x), 0n],
   pow: (x, y) => {

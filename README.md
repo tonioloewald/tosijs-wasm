@@ -89,7 +89,7 @@ In CI, `tosijs-wasm --check` fails if a module is out of date, as it can be afte
 JavaScript and how close it has to be, and `checkKernels` compares the two in a test
 ([how](https://wasm.tosijs.net/kernels/#checked-against-javascript)).
 
-**There is a library to import from**, in a kernel: [sine, cosine, exp, log and power](https://wasm.tosijs.net/math/), and
+**There is a library to import from**, in a kernel: [sines, angles, exp, log and power](https://wasm.tosijs.net/math/), and
 [linear algebra](https://wasm.tosijs.net/linear-algebra/), from dot products to matrices and rotations. To call one from JavaScript
 without writing a kernel, a file with this line is enough:
 

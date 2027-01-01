@@ -2816,11 +2816,15 @@ function changes(node: any): boolean {
 }
 
 /** What src/math.kernels.ts has. */
-const IN_LIBRARY = ['sin', 'cos', 'exp', 'log', 'pow']
+const IN_LIBRARY = [
+  ...['sin', 'cos', 'tan', 'atan', 'atan2', 'asin', 'acos'],
+  ...['exp', 'log', 'pow'],
+]
 
 /** Where to find what WebAssembly lacks. */
 function inLibrary(what: string, method: string, types: WasmValueType[]) {
-  const name = types.includes('f32x4') ? `${method}4` : method
+  const four = method === 'atan2' ? 'atan2x4' : `${method}4`
+  const name = types.includes('f32x4') ? four : method
   return (
     `WebAssembly has no \`${what}\`, and the library has: ` +
     `\`import { ${name} } from 'tosijs-wasm/math.kernels'\`, and \`${name}(…)\``

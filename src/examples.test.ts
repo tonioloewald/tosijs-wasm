@@ -207,16 +207,46 @@ it('the quick sine of both pages is as close as the library’s sin4', () => {
   }
 })
 
-it('the power and the sine from tables on the math page are as close as it says', () => {
+/** A function from the JavaScript on the math page. */
+function onMathPage(name: string): (...xs: number[]) => number {
   const text = readFileSync(join(import.meta.dir, '../docs/math.md'), 'utf8')
-  const fence = (name: string) => {
-    const all = [...text.matchAll(/```typescript\n([\s\S]*?)```/g)]
-    const [, code] = all.find(([, code]) => code.includes(`function ${name}(`))!
-    const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
-    return new Function(`${js}; return ${name}`)()
+  const all = [...text.matchAll(/```typescript\n([\s\S]*?)```/g)]
+  const [, code] = all.find(([, code]) => code.includes(`function ${name}(`))!
+  const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
+  return new Function(`${js}; return ${name}`)()
+}
+
+it('the angles and the tangent on the math page are as close as it says', () => {
+  const [angle, arcCosine, tangent] = [
+    'quickAngle',
+    'quickArcCosine',
+    'quickTangent',
+  ].map(onMathPage)
+  const near = (got: number, want: number, most: number, what: string) => {
+    if (!(Math.abs(got - want) < most)) expect(got, what).toBe(want)
   }
-  const quickPower = fence('quickPower')
-  const tableSine = fence('tableSine')
+  const any = () => (random() < 0.5 ? -1 : 1) * 2 ** (random() * 40 - 20)
+  // along both axes too, and to both ends
+  const ends = [0, 1, -1, 3e38, -3e38, 1e-38, -1e-38]
+  const points = ends.flatMap((y) => ends.map((x) => [y, x]))
+  for (let i = 0; i < 50_000; i++) points.push([any(), any()])
+  for (const [y, x] of points)
+    if (x || y) near(angle(y, x), Math.atan2(y, x), 1e-7, `of ${x}, ${y}`)
+  expect(angle(0, 0)).toBeNaN()
+  for (const x of [0, 1, -1]) near(arcCosine(x), Math.acos(x), 1e-7, `${x}`)
+  expect(arcCosine(1.0001)).toBeNaN()
+  for (let i = 0; i < 50_000; i++) {
+    const x = random() * 2 - 1
+    near(arcCosine(x), Math.acos(x), 1e-7, `arc cosine of ${x}`)
+    near(Math.PI / 2 - arcCosine(x), Math.asin(x), 1e-7, `arc sine of ${x}`)
+    const turn = Math.fround((random() * 2 - 1) * [4, 1e3, 1e5][i % 3])
+    near(tangent(turn) / Math.tan(turn), 1, 1e-7, `tangent of ${turn}`)
+  }
+})
+
+it('the power and the sine from tables on the math page are as close as it says', () => {
+  const quickPower = onMathPage('quickPower')
+  const tableSine = onMathPage('tableSine')
   // what no single holds is 0 or Infinity, and not NaN
   for (const x of [0.001, 0.1, 0.3, 0.99, 1, 1.5, 10, 3e38])
     for (const y of [-1000, -400, -90, 0, 90, 400, 1000]) {
