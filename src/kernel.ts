@@ -53,6 +53,15 @@ declare global {
   function f32x4_extract_lane(v: f32x4, lane: number): number
   /** `v` with `x` for one of the four, by a constant number. */
   function f32x4_replace_lane(v: f32x4, lane: number, x: number): f32x4
+  /** A lane from each place: 0 to 3 are those of `a`, and 4 to 7 those of `b`. Constant numbers. */
+  function f32x4_shuffle(
+    a: f32x4,
+    b: f32x4,
+    first: number,
+    second: number,
+    third: number,
+    fourth: number
+  ): f32x4
   /** `-v`. */
   function f32x4_neg(v: f32x4): f32x4
   /** `Math.abs` of each. */
@@ -105,6 +114,13 @@ declare global {
   function f64x2_extract_lane(v: f64x2, lane: number): number
   /** `v` with `x` for one of the two, by a constant number. */
   function f64x2_replace_lane(v: f64x2, lane: number, x: number): f64x2
+  /** A lane from each place: 0 and 1 are those of `a`, and 2 and 3 those of `b`. Constant numbers. */
+  function f64x2_shuffle(
+    a: f64x2,
+    b: f64x2,
+    first: number,
+    second: number
+  ): f64x2
   /** `-v`. */
   function f64x2_neg(v: f64x2): f64x2
   /** `Math.abs` of each. */
@@ -157,6 +173,15 @@ declare global {
   function i32x4_extract_lane(v: i32x4, lane: number): number
   /** `v` with `x` for one of the four, by a constant number. */
   function i32x4_replace_lane(v: i32x4, lane: number, x: number): i32x4
+  /** A lane from each place: 0 to 3 are those of `a`, and 4 to 7 those of `b`. Constant numbers. */
+  function i32x4_shuffle(
+    a: i32x4,
+    b: i32x4,
+    first: number,
+    second: number,
+    third: number,
+    fourth: number
+  ): i32x4
   /** `-v`. It wraps round, as an `i32` does. */
   function i32x4_neg(v: i32x4): i32x4
   /** `Math.abs` of each. Of -2147483648 it is that again. */
@@ -215,4 +240,8 @@ declare global {
   function i32x4_reinterpret_f64x2(v: f64x2): i32x4
   /** The doubles that have these bits, the low half of each first. */
   function f64x2_reinterpret_i32x4(v: i32x4): f64x2
+  /** The first two singles, as doubles. */
+  function f64x2_promote_low_f32x4(v: f32x4): f64x2
+  /** Two doubles as the first two singles, and 0 in the others. */
+  function f32x4_demote_f64x2_zero(v: f64x2): f32x4
 }

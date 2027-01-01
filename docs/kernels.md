@@ -111,9 +111,8 @@ export function nearestRow(
   nothing and has one memory. It exports only what `search.kernels.ts` exports.
 - **Write the path as your project does**: `./vectors.kernels`, or with `.js` or `.ts` after it. `as` gives a kernel
   another name. Files can't import each other in a circle.
-- **Such a call costs about a nanosecond.** From JavaScript it costs about fifty, so put the loop in the kernel. A search for
-  the best dot product in a million rows of four numbers took 1.7 ms that way instead of 49, in Chrome on an M5 Max, and
-  0.8 with the dot product written out in full.
+- **A small kernel costs nothing to call**: it is written in place of the call. One with a loop, or of more than some 500
+  bytes, is called, which takes about a nanosecond. From JavaScript a call takes about fifty, so put the loop in the kernel.
 - **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
   module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
 - **`MEMORY` is not shared**: a module's room is what its own file says.
@@ -349,6 +348,7 @@ numbers.
 | `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a number written out or a constant |
 | `f32x4_add`, `sub`, `mul`, `div`, `min`, `max` | of two |
 | `f32x4_neg`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` | of one |
+| `f32x4_shuffle(a, b, 1, 2, 0, 3)` | a lane from each place, by numbers written out or constants: 0 to 3 are those of `a`, and 4 to 7 those of `b` |
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
 | `f32x4_select(mask, a, b)` | from `a` where the mask is true, from `b` where it isn't |
 | `f32x4_any_true(mask)` | 1 if any of the four is true, for an `if` |
@@ -365,6 +365,8 @@ wraps round where one does. It has these besides:
 | `i32x4_and`, `or`, `xor`, `not` | the bits, as `&`, `\|`, `^` and `~` |
 | `i32x4_shl(v, n)`, `shr`, `shru` | as `<<`, `>>` and `>>>`, all four by the same `n` |
 | `f32x4_convert_i32x4(v)` | whole numbers as singles |
+| `f64x2_promote_low_f32x4(v)` | the first two singles, as doubles |
+| `f32x4_demote_f64x2_zero(v)` | two doubles as the first two singles, and 0 in the others |
 | `i32x4_trunc_sat_f32x4(v)` | singles without their fraction. One that doesn't fit gives the nearest `i32`, and `NaN` gives 0 |
 | `i32x4_reinterpret_f32x4(v)`, `f32x4_reinterpret_i32x4(v)` | the bits of four singles, and back |
 | `i32x4_reinterpret_f64x2(v)`, `f64x2_reinterpret_i32x4(v)` | the bits of two doubles, the low half of each first, and back |

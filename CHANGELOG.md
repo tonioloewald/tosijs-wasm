@@ -6,6 +6,13 @@
 
 - **`i32x4`: four whole numbers together**, with arithmetic, comparisons, shifts and bits. They turn into singles and back, and
   give the bits of singles and doubles. See [Four at a time, or two](https://wasm.tosijs.net/kernels/#four-at-a-time-or-two).
+- **Kernels that use others, or vectors, are faster.** A small kernel is written in place of the calls to it, and so a helper
+  costs nothing. A number given to every lane, as in `f32x4_splat(0.5)`, is a vector made beforehand. Together that took
+  a loop over four sines at a time from 0.92 to 0.57 ns a number, in Chrome on an M5 Max. Run `tosijs-wasm` again to get it:
+  the modules it writes have changed, so `--check` fails until you do.
+- **`f32x4_shuffle`**, and of `i32x4` and `f64x2`: a vector with lanes from any place in two others. And
+  `f64x2_promote_low_f32x4` and `f32x4_demote_f64x2_zero`, from singles to doubles and back.
+- **Fixed:** `const LEAST = -2147483648` in a file of kernels was an `f64`. It is an `i32`, as in a kernel.
 - **BREAKING:** a kernel's name can't start with `i32x4_`, which is now for operations. Give it another name.
 
 ## [0.3.0] - 2027-01-01

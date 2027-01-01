@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { run } from './command'
-import { compileKernels, type Kernel } from './compiler'
+import { compileKernels, NOT_IN_PLACE, type Kernel } from './compiler'
 import { writeModule, type ModuleOptions } from './module'
 import { readKernels } from './read'
 
@@ -89,6 +89,9 @@ export async function loadWith(
   try {
     const file = join(dir, 'kernels.wasm.ts')
     writeFileSync(file, writeModule(kernels, options))
+    // it would still work, so that no test would notice
+    if (compileKernels(kernels).warnings.includes(NOT_IN_PLACE))
+      throw new Error(NOT_IN_PLACE)
     return await import(file)
   } finally {
     rmSync(dir, { recursive: true, force: true })

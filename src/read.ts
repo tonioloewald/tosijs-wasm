@@ -453,6 +453,11 @@ function valueOf(
       return known ? made(known.value, known.type === 'i32') : no
     }
     case 'UnaryExpression': {
+      // as one number, or -2147483648 would be minus one that is no i32
+      if (node.operator === '-' && node.argument.type === 'Literal') {
+        const { value, raw } = node.argument
+        if (typeof value === 'number') return made(-value, writtenWhole(raw!))
+      }
       const value = of(node.argument)
       if (typeof value === 'string' || node.operator === '+') return value
       return node.operator === '-' ? made(-value.value, value.whole) : no

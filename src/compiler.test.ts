@@ -966,10 +966,10 @@ describe('WASM Compiler', () => {
         const result = compileKernel({
           id: '__simd_wat',
           body: `
-            let v = f32x4_splat(2.0)
+            let v = f32x4_splat(a)
             return 0
           `,
-          params: [],
+          params: ['a'],
         })
         expect(result.success).toBe(true)
         expect(result.wat).toContain('f32x4.splat')
