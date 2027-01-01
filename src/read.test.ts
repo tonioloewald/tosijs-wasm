@@ -111,11 +111,13 @@ describe('constants (board #6050)', () => {
       expect(await valueIn(least, LEAST, 'i32')).toBe(-2147483648)
     }
     // and one past the other end is no i32, either way
-    for (const big of ['BIG', '2147483648'])
-      await expect(
-        valueIn('const BIG = 2147483648', big, 'i32'),
-        big
-      ).rejects.toThrow('Math.trunc')
+    for (const big of ['BIG', '2147483648']) {
+      // not toThrow('…'): the engine puts the source of this line in its own errors, and so the text it looks for
+      const why = await valueIn('const BIG = 2147483648', big, 'i32').catch(
+        (e) => e.name
+      )
+      expect(why, big).toBe('KernelError')
+    }
     const typed = 'const LEAST: i32 = -2147483648'
     expect(await valueIn(typed, 'LEAST & -1')).toBe(-2147483648)
   })
