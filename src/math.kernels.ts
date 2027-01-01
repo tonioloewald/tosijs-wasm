@@ -346,12 +346,7 @@ function sineLess(size: f32x4, k: f32x4, turns: i32x4): f32x4 {
 /** The sine of each, in radians, within 0.00000013. `NaN` for one beyond 102900. */
 export function sin4(v: f32x4): f32x4 {
   const size = f32x4_abs(v)
-  const k = f32x4_floor(
-    f32x4_add(
-      f32x4_mul(size, f32x4_splat(0.3183098861837907)),
-      f32x4_splat(0.5)
-    )
-  )
+  const k = f32x4_nearest(f32x4_mul(size, f32x4_splat(0.3183098861837907)))
   const s = sineLess(size, k, i32x4_trunc_sat_f32x4(k))
   // the sine of -x is minus that of x
   const sign = i32x4_and(i32x4_reinterpret_f32x4(v), i32x4_splat(-2147483648))
@@ -369,9 +364,7 @@ export function cos4(v: f32x4): f32x4 {
 /** e to the power of each, within 1.1 of the last bit of a single. */
 export function exp4(v: f32x4): f32x4 {
   const x = f32x4_min(f32x4_max(v, f32x4_splat(-104)), f32x4_splat(89))
-  const k = f32x4_floor(
-    f32x4_add(f32x4_mul(x, f32x4_splat(1.4426950408889634)), f32x4_splat(0.5))
-  )
+  const k = f32x4_nearest(f32x4_mul(x, f32x4_splat(1.4426950408889634)))
   // ln 2 in two parts, so that `k` times the first is exact
   const from = f32x4_sub(x, f32x4_mul(k, f32x4_splat(0.693359375)))
   const r = f32x4_sub(from, f32x4_mul(k, f32x4_splat(-0.00021219444005469057)))
@@ -460,8 +453,8 @@ export function pow4(x: f32x4, y: f32x4): f32x4 {
     f32x4_shuffle(n, n, 2, 3, 2, 3),
     f32x4_shuffle(y, y, 2, 3, 2, 3)
   )
-  const k1 = f64x2_floor(f64x2_add(a1, f64x2_splat(0.5)))
-  const k2 = f64x2_floor(f64x2_add(a2, f64x2_splat(0.5)))
+  const k1 = f64x2_nearest(a1)
+  const k2 = f64x2_nearest(a2)
   const ln2 = f64x2_splat(0.6931471805599453)
   const r1 = f32x4_demote_f64x2_zero(f64x2_mul(f64x2_sub(a1, k1), ln2))
   const r2 = f32x4_demote_f64x2_zero(f64x2_mul(f64x2_sub(a2, k2), ln2))
@@ -512,4 +505,126 @@ export function pow4(x: f32x4, y: f32x4): f32x4 {
     f32x4_select(f32x4_lt(x, zero), fraction, result)
   )
   return f32x4_select(f32x4_eq(y, zero), f32x4_splat(1), result)
+}
+
+// ---- four singles, sooner and less close: shorter polynomials, and less care at the ends
+
+const PI_HIGH = 3.140625 // π in two parts, and `k` times the first is exact
+const PI_LOW = 0.0009676535897932
+
+/** The sine of `v`, less `k` half turns, and the other way up for each. */
+function quickSineLess(v: f32x4, k: f32x4, turns: i32x4): f32x4 {
+  const near = f32x4_sub(v, f32x4_mul(k, f32x4_splat(PI_HIGH)))
+  const r = f32x4_sub(near, f32x4_mul(k, f32x4_splat(PI_LOW)))
+  const z = f32x4_mul(r, r)
+  let s = f32x4_splat(-0.00018575423220783493)
+  s = f32x4_add(f32x4_splat(0.008315430875818675), f32x4_mul(z, s))
+  s = f32x4_add(f32x4_splat(-0.16665943552571313), f32x4_mul(z, s))
+  s = f32x4_mul(r, f32x4_add(f32x4_splat(1), f32x4_mul(z, s)))
+  s = f32x4_reinterpret_i32x4(
+    i32x4_xor(i32x4_reinterpret_f32x4(s), i32x4_shl(turns, 31))
+  )
+  const fits = f32x4_le(f32x4_abs(v), f32x4_splat(102900))
+  return f32x4_select(fits, s, f32x4_splat(NaN))
+}
+
+/** `sin4` in two thirds of the time, within 0.000002. It can be that much past 1. `NaN` past 102,900, as `sin4`. */
+export function quickSin4(v: f32x4): f32x4 {
+  const k = f32x4_nearest(f32x4_mul(v, f32x4_splat(0.3183098861837907)))
+  return quickSineLess(v, k, i32x4_trunc_sat_f32x4(k))
+}
+
+/** `cos4` in two thirds of the time, as `quickSin4`. */
+export function quickCos4(v: f32x4): f32x4 {
+  const k = f32x4_floor(f32x4_mul(v, f32x4_splat(0.3183098861837907)))
+  const turns = i32x4_add(i32x4_trunc_sat_f32x4(k), i32x4_splat(1))
+  return quickSineLess(v, f32x4_add(k, f32x4_splat(0.5)), turns)
+}
+
+/** `e`, near 1, times 2 to the power `k`, where a single holds that in full. */
+function raised(e: f32x4, k: f32x4): f32x4 {
+  // `k` more in its exponent
+  const more = i32x4_shl(i32x4_trunc_sat_f32x4(k), 23)
+  return f32x4_reinterpret_i32x4(i32x4_add(i32x4_reinterpret_f32x4(e), more))
+}
+
+/** 2 to the power of each. What is less than 2 ** -126 is 0. */
+function quickTwoTo(v: f32x4): f32x4 {
+  const least = f32x4_splat(-126)
+  const k = f32x4_nearest(v)
+  const f = f32x4_sub(v, k)
+  let e = f32x4_splat(0.0013264727239633903)
+  e = f32x4_add(f32x4_splat(0.00967151263818932), f32x4_mul(f, e))
+  e = f32x4_add(f32x4_splat(0.0555073374309927), f32x4_mul(f, e))
+  e = f32x4_add(f32x4_splat(0.24022242085407733), f32x4_mul(f, e))
+  e = f32x4_add(f32x4_splat(0.693146977599287), f32x4_mul(f, e))
+  e = f32x4_add(f32x4_splat(1), f32x4_mul(f, e))
+  const some = f32x4_select(
+    f32x4_lt(v, f32x4_splat(128)),
+    raised(e, k),
+    f32x4_add(v, f32x4_splat(Infinity))
+  )
+  return f32x4_select(f32x4_lt(v, least), f32x4_splat(0), some)
+}
+
+/** The logarithm of each to base 2. Less than a single holds in full counts as 0. */
+function quickLog2(v: f32x4): f32x4 {
+  // `v` is 2 ** n * (1 + f), with 1 + f from √½ to √2
+  const bits = i32x4_add(i32x4_reinterpret_f32x4(v), i32x4_splat(0x4afb0d))
+  const n = f32x4_convert_i32x4(
+    i32x4_sub(i32x4_shr(bits, 23), i32x4_splat(127))
+  )
+  const m = f32x4_reinterpret_i32x4(
+    i32x4_add(i32x4_and(bits, i32x4_splat(0x7fffff)), i32x4_splat(0x3f3504f3))
+  )
+  const f = f32x4_sub(m, f32x4_splat(1))
+  const s = f32x4_div(f, f32x4_add(f, f32x4_splat(2)))
+  const z = f32x4_mul(s, s)
+  let R = f32x4_splat(0.5957967070835815)
+  R = f32x4_add(f32x4_splat(0.961587856846071), f32x4_mul(z, R))
+  R = f32x4_add(f32x4_splat(2.885390425957383), f32x4_mul(z, R))
+  const all = f32x4_add(n, f32x4_mul(s, R))
+  const end = f32x4_select(
+    f32x4_ge(v, f32x4_splat(0)),
+    f32x4_splat(-Infinity),
+    f32x4_splat(NaN)
+  )
+  const some = f32x4_ge(v, f32x4_splat(1.1754943508222875e-38))
+  const finite = f32x4_select(f32x4_lt(v, f32x4_splat(Infinity)), all, v)
+  return f32x4_select(some, finite, end)
+}
+
+/** `exp4` in three quarters of the time, within 0.0000002 of its size. An answer less than 2 ** -126 is 0. */
+export function quickExp4(v: f32x4): f32x4 {
+  const least = f32x4_splat(-87.33654)
+  const k = f32x4_nearest(f32x4_mul(v, f32x4_splat(1.4426950408889634)))
+  // ln 2 in two parts, so that `k` times the first is exact
+  const near = f32x4_sub(v, f32x4_mul(k, f32x4_splat(0.693359375)))
+  const r = f32x4_sub(near, f32x4_mul(k, f32x4_splat(-0.00021219444005469057)))
+  let e = f32x4_splat(0.008290314741922445)
+  e = f32x4_add(f32x4_splat(0.04189792929045535), f32x4_mul(r, e))
+  e = f32x4_add(f32x4_splat(0.16667636194343322), f32x4_mul(r, e))
+  e = f32x4_add(f32x4_splat(0.49999149530775117), f32x4_mul(r, e))
+  e = f32x4_add(f32x4_splat(0.9999997071896648), f32x4_mul(r, e))
+  e = f32x4_add(f32x4_splat(1), f32x4_mul(r, e))
+  const some = f32x4_select(
+    f32x4_gt(v, f32x4_splat(88.72283)),
+    f32x4_splat(Infinity),
+    raised(e, k)
+  )
+  return f32x4_select(f32x4_lt(v, least), f32x4_splat(0), some)
+}
+
+/** `log4` in little over half the time, within 0.0000004 of its size. Less than 2 ** -126 counts as 0. */
+export function quickLog4(v: f32x4): f32x4 {
+  return f32x4_mul(quickLog2(v), f32x4_splat(0.6931471805599453))
+}
+
+/**
+ * `pow4` in under half the time, for `x` from 0 up: below 0 it is `NaN`, for whole powers too. Within 0.000003 of its size
+ * from 0.001 to 1000, and within 0.00004 anywhere. Less than 2 ** -126 counts as 0, of `x` and of the answer.
+ */
+export function quickPow4(x: f32x4, y: f32x4): f32x4 {
+  const result = quickTwoTo(f32x4_mul(y, quickLog2(x)))
+  return f32x4_select(f32x4_eq(y, f32x4_splat(0)), f32x4_splat(1), result)
 }

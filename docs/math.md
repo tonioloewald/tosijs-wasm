@@ -1,4 +1,4 @@
-<!--{"title": "Math functions", "headTitle": "Math functions for kernels: sine, cosine, exp, log and power", "order": 15, "description": "Sine, cosine, exp, log and power for WebAssembly kernels, one or four at a time: how close they are, how fast, and a faster sine for JavaScript."}-->
+<!--{"title": "Math functions", "headTitle": "Math functions for kernels: sine, cosine, exp, log and power", "order": 15, "description": "Sine, cosine, exp, log and power for WebAssembly kernels, one or four at a time: how close they are, how fast, and a faster sine and power for JavaScript."}-->
 
 # Math functions
 
@@ -19,14 +19,14 @@ What you use is compiled into your module, which still imports nothing. To call 
 pass it on: `export { sin } from 'tosijs-wasm/math.kernels'`. What you don't use isn't there.
 [See it draw](https://wasm.tosijs.net/interference/).
 
-| One `f64` | Four singles, an `f32x4` | |
-| --- | --- | --- |
-| `sin(x)`, `cos(x)` | `sin4(v)`, `cos4(v)` | in radians |
-| `exp(x)` | `exp4(v)` | e to the power `x` |
-| `log(x)` | `log4(v)` | the natural logarithm |
-| `pow(x, y)` | `pow4(x, y)` | `x` to the power `y`. WebAssembly has no `**` either |
+| One `f64` | Four singles, an `f32x4` | Sooner, less close | |
+| --- | --- | --- | --- |
+| `sin(x)`, `cos(x)` | `sin4(v)`, `cos4(v)` | `quickSin4`, `quickCos4` | in radians |
+| `exp(x)` | `exp4(v)` | `quickExp4` | e to the power `x` |
+| `log(x)` | `log4(v)` | `quickLog4` | the natural logarithm |
+| `pow(x, y)` | `pow4(x, y)` | `quickPow4` | `x` to the power `y`. WebAssembly has no `**` either |
 
-What they make of 0, `-0`, `Infinity` and `NaN` is what `Math` makes of them.
+What the first two columns make of 0, `-0`, `Infinity` and `NaN` is what `Math` makes of them.
 
 ## How close they are
 
@@ -40,9 +40,20 @@ JavaScript doesn't say how exact `Math.sin` has to be, and engines differ in the
 | `sin4`, `cos4` | 0.00000013 | up to 102,900. `NaN` beyond. Never more than 1 |
 | `exp4`, `log4`, `pow4` | 1.1 of the last bit of a single | |
 
+The quick ones are for pictures, sound and animation:
+
+| | Largest error | |
+| --- | --- | --- |
+| `quickSin4`, `quickCos4` | 0.000002 | up to 102,900. `NaN` beyond. It can be that much past 1, so don't take `Math.sqrt(1 - s * s)` of it |
+| `quickExp4` | 0.0000002 of its size | |
+| `quickLog4` | 0.0000004 of its size | |
+| `quickPow4` | 0.000003 of its size from 0.001 to 1000, 0.00004 anywhere | `x` from 0 up. **Below 0 it is `NaN`**, for whole powers too |
+
+They take a number less than 1.2e-38 for 0, and give 0 for such an answer: a single has fewer digits there.
+
 The best a double can do is half of its last bit. We measured the doubles against 320-bit arithmetic, on millions of numbers
-and on those nearest to a quarter turn, where a sine goes wrong first. We tried `sin4`, `cos4`, `exp4` and `log4` on every
-single there is, and `pow4` on seven billion pairs.
+and on those nearest to a quarter turn, where a sine goes wrong first. We tried the functions of four singles on every
+single there is, and the two powers on a billion pairs or more.
 
 So **compare with a tolerance**, as you do with any kernel in singles: `Checked<f64, typeof waveJS, 1e-6>`.
 
@@ -51,23 +62,27 @@ So **compare with a tolerance**, as you do with any kernel in singles: `Checked<
 Nanoseconds for each number, in Chrome 159 on an M5 Max, with the arrays in the kernels' memory. Passing ordinary arrays adds
 about half a nanosecond for the copies.
 
-| | `Math` | The best JavaScript for singles | Four at a time |
-| --- | --- | --- | --- |
-| sine | 4.5 | 1.3 | **0.6** |
-| cosine | 4.7 | 1.3 | **0.5** |
-| exp | 3.3 | 1.6 | **0.6** |
-| log | 3.2 | 1.4 | **0.8** |
-| power | 9.2 | 3.9 | **3.0** |
+| | `Math` | The best JavaScript for singles | Four at a time | Quick |
+| --- | --- | --- | --- | --- |
+| sine | 4.2 | 1.3 | 0.5 | **0.3** |
+| cosine | 4.5 | 1.4 | 0.5 | **0.4** |
+| exp | 3.3 | 1.0 | 0.5 | **0.4** |
+| log | 3.0 | 1.1 | 0.7 | **0.4** |
+| power | 7.1 | 2.1 | 2.7 | **1.1** |
+
+**For many powers, use `quickPow4` or the JavaScript below.** `pow4` is slower than that JavaScript, because it does more: it takes any `x`,
+and every answer a single can hold.
 
 **One at a time there is nothing to win.** `exp` is as fast as JavaScript's, `sin`, `cos` and `log` take about a fifth longer, and
-`pow` 15 ns instead of 9. They are for a kernel that needs one among other work.
+`pow` two thirds longer. They are for a kernel that needs one among other work.
 
 **For a square, write `x * x`, and for a root `Math.sqrt(x)`.** Both are one instruction. For `x` to the power 4, square twice.
 
-## A faster sine in JavaScript
+## In JavaScript: a faster sine, and tables
 
-The middle column is worth having without any kernel. Where singles are enough, as for a picture, sound or an animation,
-this takes 1.3 ns instead of 4.5, and is as close as `sin4`:
+These are worth having without any kernel.
+
+**A sine as close as `sin4`**, in 1.3 ns instead of 4.2. Where singles are enough, as for a picture, sound or an animation, this will do:
 
 ```typescript
 function quickSine(x: number): number {
@@ -83,3 +98,51 @@ function quickSine(x: number): number {
 It brings `x` to within a quarter turn of 0, where four terms are enough, and turns the sign for every half turn. Most of
 what it saves is a branch: the usual method chooses between a sine and a cosine, and a processor guesses that wrong half the
 time. Keep `x` below a billion or so. For a cosine, give it `x + Math.PI / 2`.
+
+**A power from tables**, in 2.1 ns instead of 7.1, and right to a single for powers from -1000 to 1000:
+
+```typescript
+const single = new Float32Array(1)
+const bits = new Int32Array(single.buffer) // the bits of that single
+const inverses = Float64Array.from({ length: 512 }, (_, j) => 1 / (1 + (j + 0.5) / 512))
+const logs = Float64Array.from({ length: 512 }, (_, j) => Math.log2(1 + (j + 0.5) / 512))
+const parts = Float64Array.from({ length: 256 }, (_, j) => 2 ** (j / 256))
+const wholes = Float64Array.from({ length: 2048 }, (_, k) => 2 ** (k - 1023))
+
+function quickPower(x: number, y: number): number {
+  // the logarithm: from the exponent, from the table, and what is left
+  single[0] = x
+  const b = bits[0]
+  const j = (b >> 14) & 511
+  const r = (1 + (b & 0x7fffff) / 2 ** 23) * inverses[j] - 1
+  const log2 = (b >> 23) - 127 + logs[j] + r * (1 - r * (1 / 2 - r / 3)) * Math.LOG2E
+  // and 2 to the power of `y` times that, in the same three parts
+  const t = y * log2 * 256
+  const k = Math.floor(t + 0.5)
+  const f = (t - k) * (Math.LN2 / 256)
+  return wholes[(k >> 8) + 1023] * parts[k & 255] * (1 + f + (f * f) / 2)
+}
+```
+
+`x` has to be more than 0, and is taken as a single: 1.2e-38 or more. So for a gamma curve, give 0 for 0 yourself. The first half alone is a faster
+`Math.log2`, and the second a faster `2 ** x`.
+
+**A sine from a table** is for when a picture is enough. It takes 0.6 ns with the nearest of 4,096 entries, and is then up to 0.0008 off.
+Between two entries, as here, it takes 0.9 and is within 0.0000004:
+
+```typescript
+const sines = Float32Array.from({ length: 4097 }, (_, i) => Math.sin((i / 2048) * Math.PI))
+
+function tableSine(x: number): number {
+  const at = x * (2048 / Math.PI)
+  const k = Math.floor(at)
+  const i = k & 4095
+  return sines[i] + (at - k) * (sines[i + 1] - sines[i])
+}
+```
+
+These times are a table's best: all of it is in the processor's nearest memory. In a program that fills that with
+something else it gains less, so measure it in place.
+
+**In a kernel, don't use a table.** WebAssembly has no instruction that loads four entries from four places, so a table
+of sines takes as long as `quickSin4` and is 500 times further off.

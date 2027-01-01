@@ -204,9 +204,11 @@ export const SimdOp = {
   f32x4_ceil: 0x67,
   f32x4_floor: 0x68,
   f32x4_trunc: 0x69,
+  f32x4_nearest: 0x6a,
   f64x2_ceil: 0x74,
   f64x2_floor: 0x75,
   f64x2_trunc: 0x7a,
+  f64x2_nearest: 0x94,
 
   // Arithmetic
   f32x4_abs: 0xe0,

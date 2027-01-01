@@ -207,6 +207,36 @@ it('the quick sine of both pages is as close as the library’s sin4', () => {
   }
 })
 
+it('the power and the sine from tables on the math page are as close as it says', () => {
+  const text = readFileSync(join(import.meta.dir, '../docs/math.md'), 'utf8')
+  const fence = (name: string) => {
+    const all = [...text.matchAll(/```typescript\n([\s\S]*?)```/g)]
+    const [, code] = all.find(([, code]) => code.includes(`function ${name}(`))!
+    const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
+    return new Function(`${js}; return ${name}`)()
+  }
+  const quickPower = fence('quickPower')
+  const tableSine = fence('tableSine')
+  for (let i = 0; i < 50_000; i++) {
+    const x = Math.fround(
+      [
+        random() * 10 + 1e-3,
+        2 ** (random() * 250 - 125),
+        1 + (random() - 0.5) * 2 ** (random() * -20),
+      ][i % 3]
+    )
+    const most = Math.min(1000, 126 / Math.abs(Math.log2(x)))
+    const y = (random() * 2 - 1) * most
+    const off = Math.abs(quickPower(x, y) / x ** y - 1)
+    // half of a single's last bit is from 0.00000003 to 0.00000006
+    if (off > 1e-9) expect(off, `${x} to the power ${y}`).toBe(0)
+
+    const angle = (random() * 2 - 1) * 1e5
+    const far = Math.abs(tableSine(angle) - Math.sin(angle))
+    if (far > 4e-7) expect(far, `sine of ${angle}`).toBe(0)
+  }
+})
+
 it('the arms of the sea anemone are where JavaScript puts them', async () => {
   const { sway, swayJS, grow, sizes, constants } = await example(
     'examples/anemone',

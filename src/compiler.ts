@@ -2641,7 +2641,7 @@ for (const [lanes, one, mask] of [
     add('not', [lanes], lanes, SimdOp.v128_not)
     add('shl shr shru', [lanes, 'count'], lanes)
   } else {
-    add('sqrt ceil floor trunc', [lanes], lanes)
+    add('sqrt ceil floor trunc nearest', [lanes], lanes)
     add('div', [lanes, lanes], lanes)
   }
   add('eq ne lt le gt ge', [lanes, lanes], mask)

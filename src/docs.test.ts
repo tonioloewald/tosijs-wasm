@@ -86,7 +86,7 @@ it('everything the page offers compiles', async () => {
     ).map((n) => n.replace(/`|f32x4_/g, ''))
   const [two, one, compare] = [row('add'), row('neg'), row('eq')]
   expect(math).toEqual(['abs', 'floor', 'ceil', 'trunc', 'min', 'max'])
-  expect([two.length, one.length, compare.length]).toEqual([6, 6, 6])
+  expect([two.length, one.length, compare.length]).toEqual([6, 7, 6])
   const lines = [
     'let x = a\n x += b\n x -= b\n x *= b\n x /= b',
     'if (a > b) { k = 1 } else { k = 2 }',

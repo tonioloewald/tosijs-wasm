@@ -7,9 +7,12 @@ import { readKernels, writeModule } from './index'
 import { opener } from './open'
 
 const ONE = ['sin', 'cos', 'exp', 'log'] as const
+const QUICK = ['quickSin', 'quickCos', 'quickExp', 'quickLog'] as const
 const open = opener(join(import.meta.dir, '..'))
 const read = (text: string) => readKernels(text, 'src/use.kernels.ts', open)
-const names = [...ONE, 'pow'].flatMap((name) => [name, name + '4'])
+const names = [...ONE, 'pow']
+  .flatMap((name) => [name, name + '4'])
+  .concat([...QUICK, 'quickPow'].map((name) => name + '4'))
 
 let m: any
 beforeAll(async () => {
@@ -17,14 +20,25 @@ beforeAll(async () => {
     `import { ${names.join(', ')} } from './math.kernels'\n` +
     ONE.map(
       (f) => `
-export function ${f}_each(xs: Float64Array, out: Float64Array, n: i32): void { for (let i = 0; i < n; i++) out[i] = ${f}(xs[i]) }
+export function ${f}_each(xs: Float64Array, out: Float64Array, n: i32): void { for (let i = 0; i < n; i++) out[i] = ${f}(xs[i]) }`
+    ).join('') +
+    [...ONE, ...QUICK]
+      .map(
+        (f) => `
 export function ${f}_four(xs: Float32Array, out: Float32Array, n: i32): void {
   for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, ${f}4(f32x4_load(xs, i * 4))) }`
-    ).join('') +
+      )
+      .join('') +
     `
 export function pow_each(xs: Float64Array, ys: Float64Array, out: Float64Array, n: i32): void { for (let i = 0; i < n; i++) out[i] = pow(xs[i], ys[i]) }
-export function pow_four(xs: Float32Array, ys: Float32Array, out: Float32Array, n: i32): void {
-  for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, pow4(f32x4_load(xs, i * 4), f32x4_load(ys, i * 4))) }`
+` +
+    ['pow', 'quickPow']
+      .map(
+        (f) => `
+export function ${f}_four(xs: Float32Array, ys: Float32Array, out: Float32Array, n: i32): void {
+  for (let i = 0; i < n; i += 4) f32x4_store(out, i * 4, ${f}4(f32x4_load(xs, i * 4), f32x4_load(ys, i * 4))) }`
+      )
+      .join('')
   const { kernels, options } = read(text)
   m = await loadWith(kernels, options)
 })
@@ -306,6 +320,106 @@ describe('of four singles', () => {
         xs.map((x) => Math.fround((random() * 270 - 145) / Math.log2(x)))
       )
     }
+  })
+})
+
+describe('of four singles, sooner', () => {
+  const LEAST = 2 ** -126
+  const worst = (out: number[], right: number[], size = (_: number) => 1) =>
+    out.reduce((far, x, i) => {
+      const off = Math.abs(x - right[i]) / size(right[i])
+      // what is no number is as wrong as can be
+      return Math.max(far, off === off ? off : Infinity)
+    }, 0)
+
+  it('quickSin4 and quickCos4 are within 0.000002', () => {
+    const xs = [102900, 20, 1].flatMap((top) =>
+      numbers(() => Math.fround((random() * 2 - 1) * top), 20000)
+    )
+    expect(worst(four('quickSin', xs), xs.map(Math.sin))).toBeLessThan(2e-6)
+    expect(worst(four('quickCos', xs), xs.map(Math.cos))).toBeLessThan(2e-6)
+  })
+
+  it('quickExp4 is within 0.0000002 of its size, and 0 where a single is not full', () => {
+    const xs = numbers(() => Math.fround(random() * 176.7 - 88), 40000)
+    const out = four('quickExp', xs)
+    const full = xs.map(Math.exp).map((y) => (y < LEAST ? 0 : y))
+    expect(worst(out, full, (y) => y || 1)).toBeLessThan(2e-7)
+  })
+
+  it('quickLog4 is within 0.0000004 of its size', () => {
+    const near1 = numbers(() => Math.fround(1 + upTo(-22, -2)()), 20000)
+    const any = numbers(() => Math.fround(2 ** (random() * 253 - 126)), 20000)
+    const xs = near1.concat(any).filter((x) => x !== 1)
+    expect(
+      worst(four('quickLog', xs), xs.map(Math.log), Math.abs)
+    ).toBeLessThan(4e-7)
+  })
+
+  it('quickPow4 is within 0.000003 of its size from 0.001 to 1000, and 0.00004 anywhere', () => {
+    for (const [powers, off] of [
+      [9.9, 3e-6],
+      [125.9, 4e-5],
+    ]) {
+      const xs = numbers(() => Math.fround(random() * 10), 15000)
+        .concat(numbers(() => Math.fround(1 + upTo(-20, -2)()), 15000))
+        .filter((x) => x > LEAST && x !== 1)
+      const ys = xs.map((x) =>
+        Math.fround(((random() * 2 - 1) * powers) / Math.log2(x))
+      )
+      const right = xs.map((x, i) => x ** ys[i])
+      expect(worst(four('quickPow', xs, ys), right, (y) => y)).toBeLessThan(off)
+    }
+  })
+
+  it('at the ends of what a single holds', () => {
+    // powers of 2 are exact
+    const ys = [127, 128, 128.01, 1000, -126, -126.01, -127, -1000]
+    const twos = ys.map(() => 2)
+    const ends = [2 ** 127, Infinity, Infinity, Infinity, LEAST, 0, 0, 0]
+    expect(four('quickPow', twos, ys)).toEqual(ends)
+    const [least] = four('quickExp', [Math.fround(-87.33654)])
+    expect(least / LEAST).toBeCloseTo(1, 5)
+  })
+
+  it('of 0, Infinity and NaN, and at the ends of a single, they give what Math gives', () => {
+    const ends = [0, -0, 1, Infinity, -Infinity, NaN, 3.4e38, -3.4e38]
+    const same = (name: string, xs: number[], right: number[], ys?: number[]) =>
+      four(name, xs, ys).forEach((x, i) => {
+        const y = Math.fround(right[i])
+        const near = Math.abs(x - y) < 2e-6 * Math.max(1, Math.abs(y))
+        if (!Object.is(x, y) && !near)
+          expect(x, `${name}4(${xs[i]}, ${ys?.[i]})`).toBe(y)
+      })
+    const turns = [...ends, 102900, -102900].map(Math.fround)
+    const far = (f: (x: number) => number) =>
+      turns.map((x) => (Math.abs(x) > 102900 ? NaN : f(x)))
+    same('quickSin', turns, far(Math.sin))
+    same('quickCos', turns, far(Math.cos))
+    same('quickSin', [102900.0078125, -102900.0078125], [NaN, NaN])
+    // the last before Infinity, and the first that is
+    const last = [88.72283, 88.72284, 200, -87.33655, -1000].map(Math.fround)
+    const top = four('quickExp', last)
+    expect(top[0] / Math.exp(last[0])).toBeCloseTo(1, 6)
+    expect(top.slice(1)).toEqual([Infinity, Infinity, 0, 0])
+    same('quickExp', ends, ends.map(Math.exp))
+    const logs = [...ends, -1, LEAST]
+    same('quickLog', logs, logs.map(Math.log))
+    same('quickLog', [LEAST / 2, 2 ** -149], [-Infinity, -Infinity])
+    const pairs = ends
+      .filter((x) => x >= 0 || x !== x)
+      .flatMap((x) => [...ends, 0.5, -0.5].map((y) => [Math.abs(x), y]))
+    const [xs, ys] = [pairs.map(([x]) => x), pairs.map(([, y]) => y)]
+    const right = pairs.map(([x, y]) => Math.fround(x) ** Math.fround(y))
+    const kept = pairs
+      .map((_, i) => i)
+      .filter((i) => {
+        const y = right[i]
+        return !(y > 0 && y < LEAST)
+      })
+    const some = (all: number[]) => kept.map((i) => all[i])
+    same('quickPow', some(xs), some(right), some(ys))
+    same('quickPow', [-2, -1, -Infinity, -2], [NaN, NaN, NaN, 1], [2, 1, 3, 0])
   })
 })
 

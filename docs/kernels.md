@@ -350,7 +350,7 @@ numbers.
 | `f32x4_load(xs, offset)`, `f32x4_store(xs, offset, v)` | four elements of a `Float32Array`. **The offset is in bytes:** element `i` is at `i * 4` |
 | `f32x4_extract_lane(v, 0)`, `f32x4_replace_lane(v, 0, x)` | one of the four, by a number written out or a constant |
 | `f32x4_add`, `sub`, `mul`, `div`, `min`, `max` | of two |
-| `f32x4_neg`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` | of one |
+| `f32x4_neg`, `abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest` | of one. `nearest` gives the even one of two as near: 2 for 2.5 |
 | `f32x4_shuffle(a, b, 1, 2, 0, 3)` | a lane from each place, by numbers written out or constants: 0 to 3 are those of `a`, and 4 to 7 those of `b` |
 | `f32x4_eq`, `ne`, `lt`, `le`, `gt`, `ge` | a mask: each of the four, true or false |
 | `f32x4_select(mask, a, b)` | from `a` where the mask is true, from `b` where it isn't |

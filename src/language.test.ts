@@ -595,6 +595,21 @@ wasm function kept(n: i32): i32 { let k = Math.clz32(n); return k << 1 }`)
     expect(() => m.double(2 ** 31)).toThrow()
   })
 
+  it('nearest is the nearest whole number, and the even one of two as near', async () => {
+    const m = await load(`
+wasm function f(a: Float32Array, b: Float64Array) {
+  f32x4_store(a, 0, f32x4_nearest(f32x4_load(a, 0)))
+  f32x4_store(a, 16, f32x4_nearest(f32x4_load(a, 16)))
+  f64x2_store(b, 0, f64x2_nearest(f64x2_load(b, 0)))
+  f64x2_store(b, 16, f64x2_nearest(f64x2_load(b, 16)))
+}`)
+    const a = new Float32Array([0.5, 1.5, 2.5, -2.5, 2.51, -0.2, NaN, Infinity])
+    const b = new Float64Array([2.5, 3.5, -1.4, 2 ** 52 + 1])
+    m.f(a, b)
+    expect([...a]).toEqual([0, 2, 2, -2, 3, -0, NaN, Infinity])
+    expect([...b]).toEqual([2, 4, -1, 2 ** 52 + 1])
+  })
+
   it('the new f32x4 operations too, and a choice between vectors', async () => {
     const m =
       await load(`wasm function f(a: Float32Array, to: Float32Array, k: i32): f64 {

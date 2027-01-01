@@ -74,6 +74,8 @@ declare global {
   function f32x4_ceil(v: f32x4): f32x4
   /** `Math.trunc` of each. */
   function f32x4_trunc(v: f32x4): f32x4
+  /** The nearest whole number to each, and of two as near, the even one: 2 for 2.5. `Math.round` gives 3. */
+  function f32x4_nearest(v: f32x4): f32x4
   /** `a + b` of each. */
   function f32x4_add(a: f32x4, b: f32x4): f32x4
   /** `a - b` of each. */
@@ -133,6 +135,8 @@ declare global {
   function f64x2_ceil(v: f64x2): f64x2
   /** `Math.trunc` of each. */
   function f64x2_trunc(v: f64x2): f64x2
+  /** The nearest whole number to each, and of two as near, the even one: 2 for 2.5. `Math.round` gives 3. */
+  function f64x2_nearest(v: f64x2): f64x2
   /** `a + b` of each. */
   function f64x2_add(a: f64x2, b: f64x2): f64x2
   /** `a - b` of each. */
