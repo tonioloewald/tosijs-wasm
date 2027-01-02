@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { gzipSync } from 'node:zlib'
 import { ARRAY_TYPES, compileKernels } from './compiler'
 import { writeModule } from './module'
 import { readKernels } from './read'
@@ -316,6 +317,20 @@ wasm function single(xs: Float32Array): f64 { return xs[0] }`)
     expect(() => writeModule([id('f')], { constants: { $memory: 1 } })).toThrow(
       /start with a \$/
     )
+  })
+
+  it('gzips nearly as well as the WebAssembly would in a file of its own', () => {
+    const gzipped = (what: string | Uint8Array) =>
+      gzipSync(what, { level: 9 }).length
+    for (const name of ['nearest.kernels.ts', 'nearest-tree.kernels.ts']) {
+      const { kernels } = readKernels(corpus(name))
+      const text = writeModule(kernels)
+      const without = text.replace(/(\$BYTES =\s*')[^']*/, '$1')
+      const { bytes } = compileKernels(kernels)
+      // 1.2 at most. It was 1.45 as base64, whose characters don't begin where the bytes do.
+      const ratio = (gzipped(text) - gzipped(without)) / gzipped(bytes)
+      expect([name, ratio, ratio < 1.3]).toEqual([name, ratio, true])
+    }
   })
 
   it('a very large file of kernels compiles', async () => {

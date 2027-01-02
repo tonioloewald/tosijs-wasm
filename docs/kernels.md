@@ -43,7 +43,7 @@ Anything else is refused, with its line.
 
 **How to write the import** is up to your project, as for any file: `./nearest.wasm` for a bundler,
 `./nearest.wasm.js` with `moduleResolution: nodenext`, and `./nearest.wasm.ts` if Node or Bun runs the
-TypeScript itself. `tsc` has to know `WebAssembly` and `atob`: have `dom` in its `lib`, or `@types/node`.
+TypeScript itself. `tsc` has to know `WebAssembly`: have `dom` in its `lib`, or `@types/node`.
 
 **In your program, import from `.wasm`, not from `.kernels`.** The source is a real function to your editor, but it fails when
 run if it uses the `f32x4_*` operations, and is only JavaScript if it doesn't.

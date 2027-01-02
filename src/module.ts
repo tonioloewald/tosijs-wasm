@@ -167,9 +167,10 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
   const licenses = [
     ...new Set(kernels.flatMap(({ license }) => (license ? [license] : []))),
   ].flatMap((license) => ['', ...license.split('\n')])
-  const base64 = btoa(
-    Array.from(compiled.bytes, (byte) => String.fromCharCode(byte)).join('')
-  )
+  // Longer than base64, and smaller once it is gzipped, as nearly all JavaScript is when it is sent.
+  const hex = Array.from(compiled.bytes, (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
   const bytes = Math.ceil(memory / PAGE) * PAGE
   const numbers = Object.entries(constants)
     .map(([name, value]) => {
@@ -187,7 +188,7 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
       : ''
   }${licenses.map((line) => `// ${inLine(line)}`.trimEnd() + '\n').join('')}
 const $BYTES =
-  '${base64}'
+  '${hex}'
 ${arrays || compiled.needsMemory ? memoryOf(bytes) : NO_MEMORY}
 ${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
@@ -217,7 +218,7 @@ export function compileAll(kernels: Kernel[], from?: string): ModuleResult {
 const RESERVED = new Set(
   (
     'ready space buffer Space TypedArray ArrayType ' +
-    'WebAssembly atob WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
+    'WebAssembly parseInt WeakMap Math Object Error TypeError RangeError Promise Uint8Array ' +
     'ArrayBuffer Array Number String Set Function undefined ' +
     ARRAY_TYPES.join(' ')
   ).split(' ')
@@ -297,9 +298,9 @@ function $start(): Promise<void> {
   const use = (instance: WebAssembly.Instance) => {
     $compute = instance.exports as unknown as typeof $compute
   }
-  const text = atob($BYTES)
-  const bytes = new Uint8Array(text.length)
-  for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i)
+  const bytes = new Uint8Array($BYTES.length / 2)
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = parseInt($BYTES.slice(2 * i, 2 * i + 2), 16)
   try {
     use(new WebAssembly.Instance(new WebAssembly.Module(bytes), $imports))
     return Promise.resolve()

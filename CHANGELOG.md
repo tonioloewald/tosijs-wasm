@@ -2,6 +2,14 @@
 
 # Changelog
 
+## Unreleased
+
+Run `tosijs-wasm` again after the upgrade: every module it writes has changed, so `--check` fails until you do. What the kernels do is
+the same.
+
+- **Modules are smaller to download**: 2 to 18% less once minified and gzipped, the more so the larger the kernels. The WebAssembly is now written as
+  hexadecimal. That makes the file longer than base64 did, but gzip and Brotli find what repeats in it, which base64 hides.
+
 ## [0.4.1] - 2027-01-02
 
 If your kernels import `sin` or `cos`, run `tosijs-wasm` again after the upgrade: those modules have changed, so `--check` fails until
