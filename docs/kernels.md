@@ -38,6 +38,8 @@ function square(x: f64): f64 {
 - **`import { … }` brings kernels and constants from other files of kernels**, and nothing else. See below.
 - **`xs[i]!` is fine**, if your `tsc` asks for it.
 - **`const MEMORY = 1024 * 1024`** is the module's room in bytes. See Memory below.
+- **`const WARN_GZIPPED = 16 * 1024`** and **`MAX_GZIPPED`** are how large the module may get. See
+  [How large it is](#how-large-it-is) below.
 
 Anything else is refused, with its line.
 
@@ -115,7 +117,7 @@ export function nearestRow(
   bytes, is called, which takes about a nanosecond. From JavaScript a call takes about fifty, so put the loop in the kernel.
 - **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
   module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
-- **`MEMORY` is not shared**: a module's room is what its own file says.
+- **`MEMORY`, `WARN_GZIPPED` and `MAX_GZIPPED` are not shared**: a module's room and size are what its own file says.
 - **To call another file's kernels from JavaScript**, pass them on. A file with this one line gives a module with it:
   `export { apart as distance } from './vectors.kernels'`. Its own kernels can call it too once it imports it as well.
 - **A licence goes with its kernel.** What follows `@license` in the comment above a kernel is put at the top of every module it is in.
@@ -441,6 +443,27 @@ What is written is a TypeScript file that imports nothing. It exports:
 
 `space` and `buffer` are there when a kernel takes an array.
 
+## How large it is
+
+What counts is what there is to download, so sizes here are gzipped. The WebAssembly of a usual module is 0.3 to 1.6 KB,
+and the whole library of mathematics is 4 KB. Around it a module has about 2 KB more once it is minified, and 0.5 KB if no
+kernel takes an array. Modules in one bundle have most of that in common, so the second adds less.
+
+**The command warns when a module has more than 8 KB of WebAssembly, and writes none with more than 64 KB.** It names the
+largest kernels, and what you can do. A warning fails nothing, in `--check` either. If your kernels are worth their size, say so
+in their file, in bytes:
+
+```typescript
+const WARN_GZIPPED = 16 * 1024
+const MAX_GZIPPED = 128 * 1024
+```
+
+Lower ones keep a small module small. Leave a little room: Bun's gzip makes about a tenth more of the same bytes than Node's,
+which the command runs in.
+
+The WebAssembly is in the module as hexadecimal, which looks long and isn't: gzipped, it is up to a fifth larger than a `.wasm` file,
+and there is no second file to find, load and wait for. Base64 is shorter, but gzip can't see what repeats in it.
+
 ## Memory
 
 A kernel works in its module's own memory, so an array has to be in there. **You can pass any typed
@@ -494,6 +517,8 @@ import { readKernels, writeModule } from 'tosijs-wasm'
 const { kernels, options } = readKernels(source, 'nearest.kernels.ts')
 const module = writeModule(kernels, options)
 ```
+
+Only the command looks at a module's size. `readKernels` gives what the file says about it as `limits`.
 
 If the file imports others, give `readKernels` a third argument: a function that takes the path as the import says it
 and the name of the file it is in, and gives `{ text, from }`, where `from` is the one name that file has.

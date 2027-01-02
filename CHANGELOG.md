@@ -9,6 +9,12 @@ the same.
 
 - **Modules are smaller to download**: 2 to 18% less once minified and gzipped, the more so the larger the kernels. The WebAssembly is now written as
   hexadecimal. That makes the file longer than base64 did, but gzip and Brotli find what repeats in it, which base64 hides.
+- **A warning when a module gets large, and a limit**: more than 8 KB of WebAssembly, gzipped, gets a warning. **BREAKING:** more than
+  64 KB isn't written, unless the file says it may be. The whole library of mathematics is 4 KB. The message names the largest kernels and what to do, and
+  `const WARN_GZIPPED = 16 * 1024` or `const MAX_GZIPPED = 128 * 1024` in the file of kernels changes them. See
+  [How large it is](https://wasm.tosijs.net/kernels/#how-large-it-is).
+- **Thousands of calls to small kernels no longer take a gigabyte to compile.** A module grows by 256 KB at most, before gzip, from
+  writing them in place. After that they are called.
 
 ## [0.4.1] - 2027-01-02
 

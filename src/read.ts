@@ -31,6 +31,14 @@ import { isWord, KernelError, notAName, type ModuleOptions } from './module.js'
 export interface KernelFile {
   kernels: Kernel[]
   options: ModuleOptions
+  /** What the file says about its size. Only the command looks at that, and not `writeModule`. */
+  limits: Limits
+}
+
+/** In bytes, gzipped: from where the command warns, and from where it writes no module. */
+export interface Limits {
+  warn?: number
+  max?: number
 }
 
 /**
@@ -53,11 +61,11 @@ export function readKernels(
   open?: Open
 ): KernelFile {
   const file = readOne(text, from, open, new Map(), [from])
-  const { kernels, options } = file
+  const { kernels, options, limits } = file
   const packages = new Set(file.packages)
   const done = (all: Kernel[]): KernelFile => {
     if (packages.size) options.packages = [...packages].sort()
-    return { kernels: all, options }
+    return { kernels: all, options, limits }
   }
   if (file.reach.size === kernels.length && !file.passes.size)
     return done(kernels)
@@ -149,6 +157,7 @@ function readOne(
     from,
     kernels,
     options,
+    limits: {},
     reach,
     exports,
     packages,
@@ -428,6 +437,10 @@ function readOne(
   const all = Object.fromEntries(constants)
   for (const kernel of kernels) kernel.constants = all
   if (constants.has('MEMORY')) options.memory = constants.get('MEMORY')!.value
+  file.limits = {
+    warn: constants.get('WARN_GZIPPED')?.value,
+    max: constants.get('MAX_GZIPPED')?.value,
+  }
   return file
 }
 

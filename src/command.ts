@@ -8,9 +8,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { compileAll, KernelError, WRITTEN, writeModule } from './module.js'
+import { compileAll, KernelError, moduleOf, WRITTEN } from './module.js'
 import { opener, SOURCE } from './open.js'
 import { readKernels } from './read.js'
+import { checkSize } from './size.js'
 
 const HELP = `tosijs-wasm [--check | --watch] [file or folder …] [-- command]
 
@@ -62,7 +63,7 @@ export function run(
     const to = from.replace(SOURCE, '.wasm.ts')
     const target = file.replace(SOURCE, '.wasm.ts')
     try {
-      const { kernels, options } = readKernels(
+      const { kernels, options, limits } = readKernels(
         readFileSync(file, 'utf8'),
         from,
         opener(cwd, opening)
@@ -80,7 +81,8 @@ export function run(
         say(`${from} is only for other kernels, so it gets no module`)
         continue
       }
-      const text = writeModule(kernels, options)
+      const { text, compiled } = moduleOf(kernels, options)
+      const warning = checkSize(compiled, kernels, limits, from, to)
       if (was === text) say(`${to} is up to date`)
       else if (was !== undefined && !was.startsWith(WRITTEN))
         throw new KernelError(
@@ -94,6 +96,7 @@ export function run(
         writeFileSync(target, text)
         say(`wrote ${to}`)
       }
+      if (warning) say(warning)
     } catch (e) {
       if (!(e instanceof KernelError)) throw e
       say(e.message)

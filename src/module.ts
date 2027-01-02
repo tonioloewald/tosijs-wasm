@@ -43,13 +43,25 @@ const MOST = 2 ** 31
 /** The text of the `.ts` module for these kernels, each of which needs a `name`. */
 export function writeModule(
   kernels: Kernel[],
+  options?: ModuleOptions
+): string {
+  return moduleOf(kernels, options).text
+}
+
+/** Bytes as the module has them. That is longer than base64, and smaller once it is gzipped, as most JavaScript is when it is sent. */
+export const hexOf = (bytes: ArrayLike<number>) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+
+/** The text, and what it was made of. */
+export function moduleOf(
+  kernels: Kernel[],
   {
     memory = 64 * 1024 * 1024,
     constants = {},
     from: file,
     packages = [],
   }: ModuleOptions = {}
-): string {
+): { text: string; compiled: ModuleResult } {
   // what goes in a comment of one line
   const inLine = (text: string) =>
     String(text).replace(/[\r\n\u2028\u2029]+/g, ' ')
@@ -167,10 +179,6 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
   const licenses = [
     ...new Set(kernels.flatMap(({ license }) => (license ? [license] : []))),
   ].flatMap((license) => ['', ...license.split('\n')])
-  // Longer than base64, and smaller once it is gzipped, as nearly all JavaScript is when it is sent.
-  const hex = Array.from(compiled.bytes, (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('')
   const bytes = Math.ceil(memory / PAGE) * PAGE
   const numbers = Object.entries(constants)
     .map(([name, value]) => {
@@ -178,7 +186,7 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
       return `export const ${name}: number = ${text}\n`
     })
     .join('')
-  return `${head(from)}${
+  const text = `${head(from)}${
     others.length
       ? `// Exported only for other kernels: ${others.join(', ')}\n`
       : ''
@@ -188,12 +196,13 @@ ${whole}  ${back}$run('${name}', '${exportName}', $takes${i}, [${list}])
       : ''
   }${licenses.map((line) => `// ${inLine(line)}`.trimEnd() + '\n').join('')}
 const $BYTES =
-  '${hex}'
+  '${hexOf(compiled.bytes)}'
 ${arrays || compiled.needsMemory ? memoryOf(bytes) : NO_MEMORY}
 ${START}${wholes ? NOT_WHOLE : ''}
 ${arrays ? ARRAYS : ''}
 ${numbers}${exported.join('\n\n')}
 `
+  return { text, compiled }
 }
 
 /** The kernels, compiled, or a `KernelError` that says all that is wrong with them, and where. */

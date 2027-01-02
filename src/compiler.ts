@@ -3533,6 +3533,14 @@ export interface KernelExport {
   failed?: boolean
 }
 
+/** One kernel of a module. Both numbers are places in the list that `compileKernels` was given. */
+export interface Part {
+  kernel: number
+  code: number[]
+  /** How often each other kernel is written in place in it. */
+  placed: Map<number, number>
+}
+
 /** Result of composing multiple kernels into one module */
 export interface ModuleResult {
   /** The composed module bytes, or empty if all kernels failed */
@@ -3549,6 +3557,8 @@ export interface ModuleResult {
   }[]
   /** Successfully-compiled exports (in module-index order) */
   exports: KernelExport[]
+  /** What the module is made of, private kernels too, to say what makes it large */
+  parts: Part[]
   /** True if any included function needs memory */
   needsMemory: boolean
   /** Aggregated warnings from all kernels */
@@ -3671,6 +3681,7 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
       bytes: new Uint8Array(),
       results,
       exports: [],
+      parts: [],
       needsMemory: false,
       warnings,
     }
@@ -3693,7 +3704,14 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
   const validate = (globalThis as any).WebAssembly?.validate as
     | ((b: Uint8Array) => boolean)
     | undefined
-  let { kernels: included } = put
+  let { kernels: included }: { kernels: CompiledFunction[] } = put
+  let parts = put.kernels.map(
+    ({ bodyCode, placed }, i): Part => ({
+      kernel: put.kept[i],
+      code: bodyCode,
+      placed,
+    })
+  )
   if (validate && !validate(new Uint8Array(moduleBytes))) {
     warnings.push(NOT_IN_PLACE)
     included = compiledFns
@@ -3736,12 +3754,20 @@ export function compileKernels(kernels: Kernel[]): ModuleResult {
       }
       moduleBytes = buildMultiFunctionModule(compiledFns, names)
     }
+    parts = compiledFns.map(
+      ({ bodyCode }, i): Part => ({
+        kernel: i,
+        code: bodyCode,
+        placed: new Map(),
+      })
+    )
   }
 
   return {
     bytes: new Uint8Array(moduleBytes),
     results,
     exports,
+    parts,
     needsMemory: included.some((e) => e.needsMemory),
     warnings,
   }

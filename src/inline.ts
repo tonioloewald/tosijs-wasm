@@ -17,6 +17,8 @@ interface Body<T extends string> {
 
 /** The largest that is written in place, in bytes. */
 const SMALL = 500
+/** How much a module may grow by it, in bytes. After that, a call stays a call: thousands of them took a gigabyte. */
+const ROOM = 256 * 1024
 
 /** Reads a number at `i`, and says where it ends. */
 function number(code: number[], i: number): [value: number, end: number] {
@@ -116,20 +118,27 @@ function inPlace<T extends string>(
   return [Op.block, returns ? typeOf(returns) : 0x40, ...out, Op.end]
 }
 
+/** How often each other kernel is written in place in this one. */
+export interface Placed {
+  placed: Map<number, number>
+}
+
 /** The kernels of a module, with the small ones in place of the calls to them. */
 export function inlineSmall<T extends string, B extends Body<T>>(
   kernels: B[],
   typeOf: (type: T) => number
-): B[] {
-  const done: B[] = []
+): (B & Placed)[] {
+  const done: (B & Placed)[] = []
+  let room = ROOM
   const begun = new Set<number>()
-  const finish = (index: number): B => {
+  const finish = (index: number): B & Placed => {
     if (done[index]) return done[index]
     begun.add(index)
     const kernel = kernels[index]
     const code = kernel.bodyCode
     const localTypes = [...kernel.localTypes]
     let { needsMemory } = kernel
+    const placed = new Map<number, number>()
     // those of the kernels put here, which the next one can use again
     const free: { type: T; local: number }[] = []
     const out: number[] = []
@@ -138,7 +147,9 @@ export function inlineSmall<T extends string, B extends Body<T>>(
         const to = number(code, at + 1)[0]
         // not in itself, nor in one that it calls
         const other = done[to] ?? (begun.has(to) ? undefined : finish(to))
-        if (other && isSmall(other)) {
+        if (other && other.bodyCode.length <= room && isSmall(other)) {
+          room -= other.bodyCode.length
+          placed.set(to, (placed.get(to) ?? 0) + 1)
           const types = [
             ...other.params.map((p) => p.type),
             ...other.localTypes,
@@ -163,7 +174,13 @@ export function inlineSmall<T extends string, B extends Body<T>>(
       }
       for (let i = at; i < end; i++) out.push(code[i])
     }
-    return (done[index] = { ...kernel, bodyCode: out, localTypes, needsMemory })
+    return (done[index] = {
+      ...kernel,
+      bodyCode: out,
+      localTypes,
+      needsMemory,
+      placed,
+    })
   }
   return kernels.map((_, i) => finish(i))
 }
@@ -178,7 +195,7 @@ function isSmall({ bodyCode }: Body<string>): boolean {
 export function withoutUnused<B extends Body<string>>(
   kernels: B[],
   names: (string | undefined)[]
-): { kernels: B[]; names: (string | undefined)[] } {
+): { kernels: B[]; names: (string | undefined)[]; kept: number[] } {
   const used = new Set<number>()
   const use = (index: number) => {
     if (used.has(index)) return
@@ -191,6 +208,7 @@ export function withoutUnused<B extends Body<string>>(
   const kept = [...used].sort((a, b) => a - b)
   const now = new Map(kept.map((old, i) => [old, i]))
   return {
+    kept,
     names: kept.map((i) => names[i]),
     kernels: kept.map((i) => {
       const code = kernels[i].bodyCode

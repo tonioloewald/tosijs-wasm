@@ -42,6 +42,34 @@ export function f(xs: Float64Array, n: i32): f64 { return sum(xs, n) + sum(xs, 2
     expect(sizes(text)).toEqual({ functions: 2, exports: 1 })
   })
 
+  it('and after a while isn’t, so that thousands of calls don’t take a gigabyte', async () => {
+    const long = (x: number) => {
+      let s = x
+      for (let i = 1; i <= 20; i++) s = s * 0.5 + i
+      return s
+    }
+    const calls = Array.from({ length: 3000 }, (_, i) => `s += long(x + ${i})`)
+    const text = `
+function long(x: f64): f64 {
+  let s = x
+  ${Array.from({ length: 20 }, (_, i) => `s = s * 0.5 + ${i + 1}`).join('\n  ')}
+  return s
+}
+export function f(x: f64): f64 {
+  let s = 0.0
+  ${calls.join('\n  ')}
+  return s
+}`
+    const { bytes } = compileKernels(readKernels(text, 'a.kernels.ts').kernels)
+    // all of them in place take 1.3 MB
+    expect(bytes.length).toBeGreaterThan(200_000)
+    expect(bytes.length).toBeLessThan(400_000)
+    let expected = 0
+    for (let i = 0; i < 3000; i++) expected += long(0.1 + i)
+    const { f } = await loadFile(text)
+    expect(f(0.1)).toBe(expected)
+  })
+
   it('from wherever it returns', async () => {
     const { f } = await loadFile(`
 function sign(x: f64): i32 {
