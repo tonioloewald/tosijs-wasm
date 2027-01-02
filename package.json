@@ -74,7 +74,7 @@
     "tjs-lang": "^0.14.11",
     "tosijs": "^1.11.1",
     "tosijs-schema": "^1.16.2",
-    "tosijs-ui": "^1.21.3",
+    "tosijs-ui": "^1.22.4",
     "typescript": "^5.9.0"
   },
   "releaseDoctor": {

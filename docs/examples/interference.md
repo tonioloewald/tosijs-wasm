@@ -16,7 +16,8 @@ import { load } from 'tosijs-wasm/demo'
 const POINTS = 6
 const MOST = 2000000 // pixels, on a very large screen
 
-const { waves, space } = await load(`import { sin4 } from 'tosijs-wasm/math.kernels'
+const { waves, space } = await load(`
+import { sin4 } from 'tosijs-wasm/math.kernels'
 
 // dark and light: red, green and blue
 const RED = 24

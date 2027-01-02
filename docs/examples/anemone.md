@@ -24,7 +24,8 @@ const POSES = 4 // one after another, and round again
 const LONG = 0.5 // a joint
 const THINNER = 0.93 // than the one before it
 
-const { sway, space } = await load(`import { mat4Compose, mat4Multiply, quatSlerps } from 'tosijs-wasm/linalg.kernels'
+const { sway, space } = await load(`
+import { mat4Compose, mat4Multiply, quatSlerps } from 'tosijs-wasm/linalg.kernels'
 
 export const MEMORY = 128 * 1024 * 1024
 
