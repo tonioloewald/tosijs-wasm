@@ -2,6 +2,14 @@
 
 Facts only, newest first. The why is asked when the reports of several releases are read together.
 
+## 0.4.1 — 2027-01-02
+
+- Went well: with 320-bit arithmetic to compare with, one wrong digit in one constant of the tangent was found, and then which one.
+- Didn't: the JavaScript tangent on the page was up to 0.00025 off where it promised 0.0000001. Its worst number was known from `tan4` the same day, and wasn't tried. Random numbers don't find the end of a quarter turn: the test now goes through all of them.
+- Surprised: timed on the same 4,096 numbers, code with branches looked four times faster than it is, our own included.
+- Friction: none worth a card.
+- Cycle: one review, fast, no second
+
 ## 0.4.0 — 2027-01-01
 
 - Went well: every quick function was tried on every single there is before it was written down. An outside list of suggestions was measured one by one: two of four were worth taking.
