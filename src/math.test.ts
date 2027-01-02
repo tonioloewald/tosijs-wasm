@@ -310,6 +310,47 @@ describe('of 0, Infinity, NaN and their like', () => {
     })
   })
 
+  it('pow4 has a short way and a long one, and both give the same', () => {
+    // these go the short way: 0, and answers that are far past what a single holds
+    const short = [
+      [0, 2.5],
+      [0, 0.1],
+      [0, -0.1],
+      [3, 2],
+      [0.25, 99],
+      [0.25, -99],
+      [1e-40, 0.5],
+      [7, 0],
+    ]
+    // and one of these sends the three beside it the long way
+    const long = [
+      [-2, 3],
+      [2, 126],
+      [2, -140],
+      [2, NaN],
+      [NaN, 2],
+      [Infinity, 0.1],
+      [0, 0],
+    ]
+    const pow4 = (pairs: number[][]) =>
+      four(
+        'pow',
+        pairs.map(([x]) => x),
+        pairs.map(([, y]) => y)
+      )
+    const want = ([x, y]: number[]) =>
+      Math.fround(Math.fround(x) ** Math.fround(y))
+    const first = pow4(short)
+    short.forEach((pair, i) =>
+      same(first[i], want(pair), 1.3e-7, `pow4(${pair})`)
+    )
+    for (const other of long) {
+      const all = pow4(short.flatMap((pair) => [pair, other]))
+      expect(all.filter((_, i) => i % 2 === 0)).toEqual(first)
+      same(all[1], want(other), 1.3e-7, `pow4(${other})`)
+    }
+  })
+
   it('atan2 too, in every direction, with both zeros and both of Infinity', () => {
     const all = [...SPECIAL, 1e-300, -1e-300, 5e-324, 1.7e308, -1.7e308]
     const xs = all.flatMap((x) => all.map(() => x))

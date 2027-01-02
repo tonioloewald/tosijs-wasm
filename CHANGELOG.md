@@ -13,6 +13,8 @@ the same.
   64 KB isn't written, unless the file says it may be. The whole library of mathematics is 4 KB. The message names the largest kernels and what to do, and
   `const WARN_GZIPPED = 16 * 1024` or `const MAX_GZIPPED = 128 * 1024` in the file of kernels changes them. See
   [How large it is](https://wasm.tosijs.net/kernels/#how-large-it-is).
+- **`pow4` takes a quarter less time**, and so as long as the best JavaScript, which can't do 0 or numbers below it. For an `x` below 0 it takes
+  a seventh more than before. It is as close as it was, and some answers differ in their last bit.
 - **Thousands of calls to small kernels no longer take a gigabyte to compile.** A module grows by 256 KB at most, before gzip, from
   writing them in place. After that they are called.
 

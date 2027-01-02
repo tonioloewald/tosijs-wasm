@@ -92,10 +92,10 @@ about half a nanosecond for the copies.
 | arc cosine | 6.9 | 1.8 | **0.6** | – |
 | exp | 3.3 | 1.0 | 0.5 | **0.4** |
 | log | 3.0 | 1.1 | 0.7 | **0.4** |
-| power | 7.1 | 2.2 | 2.7 | **1.1** |
+| power | 7.1 | 2.2 | 2.1 | **1.1** |
 
-**For many powers, use `quickPow4` or the JavaScript below.** `pow4` is slower than that JavaScript, because it does more: it takes any `x`,
-and every answer a single can hold.
+**For many powers, `quickPow4` is the one that is faster.** `pow4` takes as long as the JavaScript below, and does more: it takes any `x`,
+and gives every answer a single can hold. For an `x` below 0 it takes 3 ns.
 
 **One at a time there is little to win.** `sin`, `cos` and `exp` are as fast as JavaScript's, `asin` and `acos` a little faster. `log`,
 `atan` and `atan2` take about a quarter longer, and `tan` and `pow` two thirds longer. They are for a kernel that needs one among other work.

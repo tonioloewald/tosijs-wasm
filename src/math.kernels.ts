@@ -604,17 +604,24 @@ function twoTo(n: i32x4): f32x4 {
   return f32x4_reinterpret_i32x4(i32x4_shl(i32x4_add(n, i32x4_splat(127)), 23))
 }
 
-/** e to the power `r`, from -0.35 to 0.35, times 2 to the power `n`. */
-function expOf(r: f32x4, n: i32x4): f32x4 {
+/** e to the power `r`, from -0.35 to 0.35. */
+function expNear(r: f32x4): f32x4 {
   let e = f32x4_splat(0.001395060236805405)
   e = f32x4_add(f32x4_splat(0.008368953504343853), f32x4_mul(r, e))
   e = f32x4_add(f32x4_splat(0.04166620413765707), f32x4_mul(r, e))
   e = f32x4_add(f32x4_splat(0.16666518306107764), f32x4_mul(r, e))
   e = f32x4_add(f32x4_splat(0.500000009570114), f32x4_mul(r, e))
-  e = f32x4_add(f32x4_splat(1), f32x4_add(r, f32x4_mul(f32x4_mul(r, r), e)))
+  return f32x4_add(f32x4_splat(1), f32x4_add(r, f32x4_mul(f32x4_mul(r, r), e)))
+}
+
+/** The same, times 2 to the power `n`. */
+function expOf(r: f32x4, n: i32x4): f32x4 {
   // in two steps, because 2 ** n alone may be past what a single holds
   const half = i32x4_shr(n, 1)
-  return f32x4_mul(f32x4_mul(e, twoTo(half)), twoTo(i32x4_sub(n, half)))
+  return f32x4_mul(
+    f32x4_mul(expNear(r), twoTo(half)),
+    twoTo(i32x4_sub(n, half))
+  )
 }
 
 /** The sine of `size`, less `k` half turns, and the other way up for each. `NaN` where `size` is too large. */
@@ -844,63 +851,50 @@ export function log4(v: f32x4): f32x4 {
 
 /** `y * (n + log2(m))`, of the first two, in doubles. `m` is from √½ to √2. */
 function timesLog(m: f32x4, n: f32x4, y: f32x4): f64x2 {
-  const f = f64x2_sub(f64x2_promote_low_f32x4(m), f64x2_splat(1))
-  const s = f64x2_div(f, f64x2_add(f64x2_splat(2), f))
+  const wide = f64x2_promote_low_f32x4(m)
+  const one = f64x2_splat(1)
+  const s = f64x2_div(f64x2_sub(wide, one), f64x2_add(wide, one))
   const z = f64x2_mul(s, s)
-  let R = f64x2_splat(0.1958420438058969)
-  R = f64x2_add(f64x2_splat(0.22176184695425316), f64x2_mul(z, R))
-  R = f64x2_add(f64x2_splat(0.28572109263609174), f64x2_mul(z, R))
-  R = f64x2_add(f64x2_splat(0.3999999562073196), f64x2_mul(z, R))
-  R = f64x2_add(f64x2_splat(0.6666666667580461), f64x2_mul(z, R))
-  R = f64x2_mul(s, f64x2_add(f64x2_splat(2), f64x2_mul(z, R)))
-  const log2 = f64x2_add(
-    f64x2_promote_low_f32x4(n),
-    f64x2_mul(R, f64x2_splat(1.4426950408889634))
+  // the polynomial that is nearest to log2(m) / s: what it lacks is less than 2 ** -37 of that
+  let R = f64x2_splat(0.34072809939265486)
+  R = f64x2_add(f64x2_splat(0.41167282190761967), f64x2_mul(z, R))
+  R = f64x2_add(f64x2_splat(0.5770835833488158), f64x2_mul(z, R))
+  R = f64x2_add(f64x2_splat(0.9617966733497655), f64x2_mul(z, R))
+  R = f64x2_add(f64x2_splat(2.8853900817900797), f64x2_mul(z, R))
+  return f64x2_mul(
+    f64x2_promote_low_f32x4(y),
+    f64x2_add(f64x2_promote_low_f32x4(n), f64x2_mul(s, R))
   )
-  const all = f64x2_mul(f64x2_promote_low_f32x4(y), log2)
-  // as far as a single goes, and a little over
-  return f64x2_min(f64x2_max(all, f64x2_splat(-160)), f64x2_splat(140))
 }
 
-/** Each of `x` to the power of each of `y`, within 1.1 of the last bit of a single. 0, `Infinity` and `NaN` as `Math.pow`. */
-export function pow4(x: f32x4, y: f32x4): f32x4 {
+/** Of two pairs, as singles. */
+function together(a: f64x2, b: f64x2): f32x4 {
+  const first = f32x4_demote_f64x2_zero(a)
+  return f32x4_shuffle(first, f32x4_demote_f64x2_zero(b), 0, 1, 4, 5)
+}
+
+/** What is left of `a` after the whole number `k`, times ln 2. */
+function leftTimesLn2(a: f64x2, k: f64x2): f64x2 {
+  return f64x2_mul(f64x2_sub(a, k), f64x2_splat(0.6931471805599453))
+}
+
+/** As far as the power of a single goes, and a little over. */
+function within(a: f64x2): f64x2 {
+  return f64x2_min(f64x2_max(a, f64x2_splat(-160)), f64x2_splat(140))
+}
+
+/** `pow4` of any `x` and `y`. `p1` and `p2` are `y` times the logarithm of `x` without its sign. */
+function powAny(x: f32x4, y: f32x4, p1: f64x2, p2: f64x2): f32x4 {
   const infinity = f32x4_splat(Infinity)
   const zero = f32x4_splat(0)
   const size = f32x4_abs(x)
-  const small = f32x4_lt(size, f32x4_splat(1.1754943508222875e-38))
-  const a = f32x4_select(small, f32x4_mul(size, f32x4_splat(33554432)), size)
-  const bits = i32x4_add(i32x4_reinterpret_f32x4(a), i32x4_splat(0x4afb0d))
-  const n = f32x4_sub(
-    f32x4_convert_i32x4(i32x4_shr(bits, 23)),
-    f32x4_select(small, f32x4_splat(152), f32x4_splat(127))
-  )
-  const m = f32x4_reinterpret_i32x4(
-    i32x4_add(i32x4_and(bits, i32x4_splat(0x7fffff)), i32x4_splat(0x3f3504f3))
-  )
-
-  // in doubles: what is wrong in the logarithm is multiplied by `y`
-  const a1 = timesLog(m, n, y)
-  const a2 = timesLog(
-    f32x4_shuffle(m, m, 2, 3, 2, 3),
-    f32x4_shuffle(n, n, 2, 3, 2, 3),
-    f32x4_shuffle(y, y, 2, 3, 2, 3)
-  )
+  const a1 = within(p1)
+  const a2 = within(p2)
   const k1 = f64x2_nearest(a1)
   const k2 = f64x2_nearest(a2)
-  const ln2 = f64x2_splat(0.6931471805599453)
-  const r1 = f32x4_demote_f64x2_zero(f64x2_mul(f64x2_sub(a1, k1), ln2))
-  const r2 = f32x4_demote_f64x2_zero(f64x2_mul(f64x2_sub(a2, k2), ln2))
-  const k = f32x4_shuffle(
-    f32x4_demote_f64x2_zero(k1),
-    f32x4_demote_f64x2_zero(k2),
-    0,
-    1,
-    4,
-    5
-  )
   let result = expOf(
-    f32x4_shuffle(r1, r2, 0, 1, 4, 5),
-    i32x4_trunc_sat_f32x4(k)
+    together(leftTimesLn2(a1, k1), leftTimesLn2(a2, k2)),
+    i32x4_trunc_sat_f32x4(together(k1, k2))
   )
 
   // of 0, of Infinity and of NaN
@@ -937,6 +931,55 @@ export function pow4(x: f32x4, y: f32x4): f32x4 {
     f32x4_select(f32x4_lt(x, zero), fraction, result)
   )
   return f32x4_select(f32x4_eq(y, zero), f32x4_splat(1), result)
+}
+
+/** Each of `x` to the power of each of `y`, within 1.1 of the last bit of a single. 0, `Infinity` and `NaN` as `Math.pow`. */
+export function pow4(x: f32x4, y: f32x4): f32x4 {
+  const infinity = f32x4_splat(Infinity)
+  const zero = f32x4_splat(0)
+  const size = f32x4_abs(x)
+  const small = f32x4_lt(size, f32x4_splat(1.1754943508222875e-38))
+  const a = f32x4_select(small, f32x4_mul(size, f32x4_splat(33554432)), size)
+  const bits = i32x4_add(i32x4_reinterpret_f32x4(a), i32x4_splat(0x4afb0d))
+  const less = f32x4_select(small, f32x4_splat(152), f32x4_splat(127))
+  // the logarithm of 0 is -Infinity
+  const n = f32x4_sub(
+    f32x4_convert_i32x4(i32x4_shr(bits, 23)),
+    f32x4_select(f32x4_eq(x, zero), infinity, less)
+  )
+  const m = f32x4_reinterpret_i32x4(
+    i32x4_add(i32x4_and(bits, i32x4_splat(0x7fffff)), i32x4_splat(0x3f3504f3))
+  )
+
+  // in doubles: what is wrong in the logarithm is multiplied by `y`
+  const a1 = timesLog(m, n, y)
+  const a2 = timesLog(
+    f32x4_shuffle(m, m, 2, 3, 2, 3),
+    f32x4_shuffle(n, n, 2, 3, 2, 3),
+    f32x4_shuffle(y, y, 2, 3, 2, 3)
+  )
+  const k1 = f64x2_nearest(a1)
+  const k2 = f64x2_nearest(a2)
+  const k = together(k1, k2)
+
+  // Nearly always every `x` is a number from 0 up, and every answer is one that a single holds in full, or far outside
+  // what it holds. The sign of `rest` is set where one isn't: then it takes longer.
+  const far = f32x4_gt(f32x4_abs(k), f32x4_splat(150))
+  const power = i32x4_reinterpret_f32x4(f32x4_abs(f32x4_select(far, zero, k)))
+  const own = i32x4_reinterpret_f32x4(x)
+  const rest = i32x4_or(
+    i32x4_or(own, i32x4_sub(i32x4_splat(0x7f7fffff), own)),
+    i32x4_sub(i32x4_splat(0x42fa0000), power) // 125, and no NaN
+  )
+  if (i32x4_any_true(i32x4_lt(rest, i32x4_splat(0))))
+    return powAny(x, y, a1, a2)
+
+  const e = expNear(together(leftTimesLn2(a1, k1), leftTimesLn2(a2, k2)))
+  return f32x4_select(
+    far,
+    f32x4_max(zero, f32x4_mul(k, infinity)),
+    raised(e, k)
+  )
 }
 
 // ---- four singles, sooner and less close: shorter polynomials, and less care at the ends
@@ -1053,7 +1096,7 @@ export function quickLog4(v: f32x4): f32x4 {
 }
 
 /**
- * `pow4` in under half the time, for `x` from 0 up: below 0 it is `NaN`, for whole powers too. Within 0.000003 of its size
+ * `pow4` in half the time, for `x` from 0 up: below 0 it is `NaN`, for whole powers too. Within 0.000003 of its size
  * from 0.001 to 1000, and within 0.00004 anywhere. Less than 2 ** -126 counts as 0, of `x` and of the answer.
  */
 export function quickPow4(x: f32x4, y: f32x4): f32x4 {
