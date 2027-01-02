@@ -13,7 +13,7 @@
 
 ## Entries
 
-- `tosijs-wasm` (command): writes `x.wasm.ts` beside each `x.kernels.ts`; `--check` for CI; `--watch -- vite` runs a dev server and writes them again whenever they change
+- `tosijs-wasm` (command): writes `x.wasm.ts` beside each `x.kernels.ts`; `--check` for CI; `--watch -- vite` runs a dev server and writes them again whenever they change. Warns when a module has more than 8 KB of WebAssembly, gzipped, and writes none with more than 64 KB, unless `WARN_GZIPPED` or `MAX_GZIPPED` in the file says so
 - `tosijs-wasm/kernel`: types only, for a file of kernels: `i32`, `f32`, `f64`, `Checked`, and the global `f32x4_*`, `f64x2_*` and `i32x4_*`
 - `tosijs-wasm/linalg.kernels`: for a kernel to import, or for a file of kernels to pass on to JavaScript: `dot`, `multiply`, `topMatches`, 4 by 4 matrices and quaternions. See [docs/linear-algebra.md](docs/linear-algebra.md)
 - `tosijs-wasm/math.kernels`: for a kernel to import: `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos`, `exp`, `log`, `pow` of an `f64`, the same with a 4 (`sin4`, but `atan2x4`) of an `f32x4`, and `quickSin4`, `quickCos4`, `quickAtan2x4`, `quickExp4`, `quickLog4`, `quickPow4`, sooner and less close: see the page. See [docs/math.md](docs/math.md)
