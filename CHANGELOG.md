@@ -4,14 +4,14 @@
 
 ## [0.4.1] - 2027-01-02
 
-If your kernels import `sin`, `cos` or `pow`, run `tosijs-wasm` again after the upgrade: those modules have changed, so `--check` fails until
+If your kernels import `sin` or `cos`, run `tosijs-wasm` again after the upgrade: those modules have changed, so `--check` fails until
 you do. No other module changes.
 
 - **Tangent, and from a sine, a cosine, a tangent or a point to its angle**: `tan`, `asin`, `acos`, `atan` and `atan2` in
   `tosijs-wasm/math.kernels`, and `tan4`, `asin4`, `acos4`, `atan4` and `atan2x4` for four singles, which are 5 to 11 times faster than `Math`.
   `quickAtan2x4` is less close, in two thirds of the time. See [Math functions](https://wasm.tosijs.net/math/), which also has an
   `atan2`, an arc cosine and a tangent for JavaScript, two to four times faster than `Math`'s where singles are enough.
-- **`sin` and `cos` of one double are a tenth faster.** They are as close as before. Past 100, one answer in 40,000 or fewer differs from that of 0.4.0, in its last bit.
+- **`sin` and `cos` of one double are a tenth faster.** Each call is now written in place, which adds about 0.6 KB to the module. They are as close as before. Past 100, one answer in 40,000 or fewer differs from that of 0.4.0, in its last bit.
 
 ## [0.4.0] - 2027-01-01
 

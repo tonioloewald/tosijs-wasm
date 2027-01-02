@@ -60,7 +60,7 @@ The quick ones are for pictures, sound and animation:
 
 | | Largest error | |
 | --- | --- | --- |
-| `quickSin4`, `quickCos4` | 0.000002 | up to 102,900. `NaN` beyond. It can be that much past 1, so don't take `Math.sqrt(1 - s * s)` of it |
+| `quickSin4`, `quickCos4` | 0.000002 | up to 102,900. `NaN` beyond. It can be that much past 1, so don't take `Math.sqrt(1 - s * s)` of it. `quickSin4` takes -0 for 0 |
 | `quickAtan2x4` | 0.000005 | Two of `Infinity` give `NaN`, and an `x` of `-0` counts as 0 |
 | `quickExp4` | 0.0000002 of its size | |
 | `quickLog4` | 0.0000004 of its size | |
@@ -86,7 +86,7 @@ about half a nanosecond for the copies.
 | --- | --- | --- | --- | --- |
 | sine | 4.2 | 1.3 | 0.5 | **0.3** |
 | cosine | 4.5 | 1.4 | 0.5 | **0.4** |
-| tangent | 4.7 | 1.9 | **0.8** | – |
+| tangent | 4.7 | 2.0 | **0.8** | – |
 | `atan2` | 4.9 | 2.3 | 0.8 | **0.5** |
 | arc sine | 4.8 | 1.8 | **0.5** | – |
 | arc cosine | 6.9 | 1.8 | **0.6** | – |
@@ -157,12 +157,13 @@ function quickArcCosine(x: number): number {
 
 The numbers are from Abramowitz and Stegun's *Handbook of Mathematical Functions*, 4.4.46.
 
-**The tangent**, in 1.9 ns instead of 4.7, and within 0.0000001 of its size:
+**The tangent**, in 2.0 ns instead of 4.7, and within 0.0000001 of its size up to a million:
 
 ```typescript
 function quickTangent(x: number): number {
   const k = Math.floor(x * (2 / Math.PI) + 0.5)
-  const r = x - k * (Math.PI / 2)
+  // π / 2 in two parts, because near the end of a quarter turn all that counts is what is left
+  const r = x - k * 1.5707963267341256 - k * 6.077100506506192e-11
   const z = r * r
   const t = r + r * z * (0.3333315669639144 + z * (0.1333880359914903 + z * (0.053410927333465176 +
     z * (0.02443141687546069 + z * (0.003117838073760796 + z * 0.009386650389875309)))))

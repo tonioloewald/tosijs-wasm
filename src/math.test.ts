@@ -260,8 +260,9 @@ const SPECIAL = [
 
 describe('of 0, Infinity, NaN and their like', () => {
   const same = (got: number, want: number, most: number, what: string) => {
-    if (Object.is(got, want) || Math.abs(got - want) <= Math.abs(want) * most)
-      return
+    // (0 and -0 aren't the same)
+    const near = Math.abs(got - want) <= Math.abs(want) * most
+    if (Object.is(got, want) || (near && want !== 0)) return
     expect(got, what).toBe(want)
   }
 
@@ -406,8 +407,8 @@ describe('of four singles', () => {
 
     const angles = numbers(fit(102900), 20000)
       .concat(numbers(fit(10), 20000), small)
-      // the worst there are, and others where a quarter turn ends
-      .concat(86999.625, 52516.43359375, 11, 22, 33, 355, 710, 51819.02, 102573)
+      // and the singles nearest to the end of every quarter turn, where it goes wrong first
+      .concat(Array.from({ length: 65506 }, (_, k) => (k + 1) * (Math.PI / 2)))
       .map(Math.fround)
     four('tan', angles).forEach((x, i) => {
       const far = Math.abs(x / Math.tan(angles[i]) - 1)
@@ -517,13 +518,18 @@ describe('of four singles, sooner', () => {
       four(name, xs, ys).forEach((x, i) => {
         const y = Math.fround(right[i])
         const near = Math.abs(x - y) < 2e-6 * Math.max(1, Math.abs(y))
-        if (!Object.is(x, y) && !near)
+        if (!Object.is(x, y) && !(near && y !== 0))
           expect(x, `${name}4(${xs[i]}, ${ys?.[i]})`).toBe(y)
       })
     const turns = [...ends, 102900, -102900].map(Math.fround)
     const far = (f: (x: number) => number) =>
       turns.map((x) => (Math.abs(x) > 102900 ? NaN : f(x)))
-    same('quickSin', turns, far(Math.sin))
+    // (it takes -0 for 0)
+    same(
+      'quickSin',
+      turns,
+      far((x) => Math.sin(x) + 0)
+    )
     same('quickCos', turns, far(Math.cos))
     same('quickSin', [102900.0078125, -102900.0078125], [NaN, NaN])
     // the last before Infinity, and the first that is
@@ -593,8 +599,13 @@ it('a kernel that says Math.sin is told where to get it', () => {
   expect(why('return Math.atan2(x, 1)')).toContain('import { atan2 }')
   const both = 'Math.atan2(f32x4_load(v, 0), f32x4_load(v, 16))'
   expect(why(`const s = ${both}; return 1`)).toContain('import { atan2x4 }')
-  // it names nothing that isn't there
-  for (const name of [...ONE, ...TWO]) expect(names).toContain(name)
+  // all that is there, and nothing that isn't
+  const told = Object.getOwnPropertyNames(Math).flatMap((name) => {
+    const [, one] =
+      /import { (\w+) }/.exec(why(`return Math.${name}(x, x)`) ?? '') ?? []
+    return one ?? []
+  })
+  expect(told.sort()).toEqual([...ONE, ...TWO].sort())
   expect(why('return Math.sinh(x)')).toMatch(/WebAssembly has no `Math\.sinh`/)
   expect(why('return Math.sine(x)')).toMatch(/there is no `Math\.sine`/)
 })

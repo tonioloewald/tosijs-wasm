@@ -250,6 +250,7 @@ function tangentOf(r: f64, rest: f64, odd: i32): f64 {
 
 /** `tan`, where it takes more care. */
 function tanFar(x: f64): f64 {
+  if (x === 0) return x // -0 too
   const n = turnsIn(x)
   if (n !== n) return NaN
   const left = leftOf(x, n)
@@ -262,12 +263,13 @@ function tanFar(x: f64): f64 {
 }
 /** The tangent of `x`, in radians, within one of the last bit. `NaN` beyond 2 ** 53, as `sin`. */
 export function tan(x: f64): f64 {
+  // as `turned`, and written out again because a call takes time
   const n = Math.floor(x * 0.6366197723675814 + 0.5)
   const from = x - n * HALF_PI_HIGH
   const part = n * HALF_PI_LOW
   const r = from - part
   const size = Math.abs(x)
-  if (!(size < 1647099) || Math.abs(r) < size * 1e-7) return tanFar(x)
+  if (!(size < 1647099) || Math.abs(r) <= size * 1e-7) return tanFar(x)
   return tangentOf(r, from - r - part, Math.trunc(n) & 1)
 }
 
@@ -536,7 +538,7 @@ function log2Of(size: f64): f64x2 {
   const c1 = 0.9617967009544373 * b1
   const c2 = -7.028461650952758e-9 * b1 + b2 * 0.9617966939259756
   const sum = first(c1 + c2 + n)
-  return asPair(sum, c2 - (sum - n - c1))
+  return f64x2_replace_lane(f64x2_splat(sum), 1, c2 - (sum - n - c1))
 }
 
 /** `x` to the power `y`, within one of the last bit. What `Math.pow` makes of 0, `Infinity` and `NaN`, this does. */
@@ -958,7 +960,7 @@ function quickSineLess(v: f32x4, k: f32x4, turns: i32x4): f32x4 {
   return f32x4_select(fits, s, f32x4_splat(NaN))
 }
 
-/** `sin4` in two thirds of the time, within 0.000002. It can be that much past 1. `NaN` past 102,900, as `sin4`. */
+/** `sin4` in two thirds of the time, within 0.000002. It can be that much past 1, and -0 gives 0. `NaN` past 102,900, as `sin4`. */
 export function quickSin4(v: f32x4): f32x4 {
   const k = f32x4_nearest(f32x4_mul(v, f32x4_splat(0.3183098861837907)))
   return quickSineLess(v, k, i32x4_trunc_sat_f32x4(k))

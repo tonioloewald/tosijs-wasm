@@ -242,6 +242,17 @@ it('the angles and the tangent on the math page are as close as it says', () => 
     const turn = Math.fround((random() * 2 - 1) * [4, 1e3, 1e5][i % 3])
     near(tangent(turn) / Math.tan(turn), 1, 1e-7, `tangent of ${turn}`)
   }
+  // the singles nearest to the end of each quarter turn, where it goes wrong first, and a double
+  for (let k = 1; k * (Math.PI / 2) < 1e6; k++) {
+    const end = Math.fround(k * (Math.PI / 2))
+    near(tangent(end) / Math.tan(end), 1, 1e-7, `tangent of ${end}`)
+  }
+  near(
+    tangent(Math.PI / 2) / Math.tan(Math.PI / 2),
+    1,
+    1e-7,
+    'tangent of π / 2'
+  )
 })
 
 it('the power and the sine from tables on the math page are as close as it says', () => {
