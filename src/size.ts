@@ -8,7 +8,7 @@ import type { Kernel, ModuleResult } from './compiler.js'
 import { hexOf, KernelError } from './module.js'
 import type { Limits } from './read.js'
 
-// The whole library of mathematics is 4 KB, and so is that of linear algebra.
+// The whole library of mathematics is 7 KB, and that of linear algebra 4.
 const WARN = 8 * 1024
 const MAX = 64 * 1024
 /** How often a kernel is written in another before that is worth a word. */

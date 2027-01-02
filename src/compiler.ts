@@ -253,10 +253,10 @@ function disassemble(
       const paramName =
         idx < params.length ? `$${params[idx].name}` : `$L${idx}`
       lines.push(`${ind()}${name} ${paramName}`)
-    } else if (op === Op.br || op === Op.br_if) {
-      const [depth, len] = decodeULEB128(code, i)
+    } else if (op === Op.br || op === Op.br_if || op === Op.call) {
+      const [to, len] = decodeULEB128(code, i)
       i += len
-      lines.push(`${ind()}${name} ${depth}`)
+      lines.push(`${ind()}${name} ${to}`)
     } else if (op === Op.i32_const) {
       const [val, len] = decodeULEB128(code, i)
       i += len

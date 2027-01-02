@@ -60,6 +60,16 @@ export function f(x: f64): f64 {
   ${calls.join('\n  ')}
   return s
 }`
+    // nor as text, wherever the kernel stands: in a call, the number of the one it calls isn't an operation
+    const lengths = [0, 1, 2, 3, 4].map((before) => {
+      const others = Array.from(
+        { length: before },
+        (_, i) => `export function g${i}(x: f64): f64 { return x }`
+      )
+      const { kernels } = readKernels(others.join('\n') + text, 'a.kernels.ts')
+      return compileKernels(kernels).exports.at(-1)!.wat.length
+    })
+    expect(new Set(lengths).size).toBe(1)
     const { bytes } = compileKernels(readKernels(text, 'a.kernels.ts').kernels)
     // all of them in place take 1.3 MB
     expect(bytes.length).toBeGreaterThan(200_000)

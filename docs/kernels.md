@@ -113,7 +113,7 @@ export function nearestRow(
   nothing and has one memory. It exports only what `search.kernels.ts` exports.
 - **Write the path as your project does**: `./vectors.kernels`, or with `.js` or `.ts` after it. `as` gives a kernel
   another name. Files can't import each other in a circle.
-- **A small kernel costs nothing to call**: it is written in place of the call. One with a loop, or of more than some 500
+- **A small kernel costs nothing to call**: it is written in place of the call, until that has added about 256 KB to the module. One with a loop, or of more than some 500
   bytes, is called, which takes about a nanosecond. From JavaScript a call takes about fifty, so put the loop in the kernel.
 - **An exported kernel can take and return vectors, for other kernels.** JavaScript has no value for a vector, so the
   module leaves that kernel out, and says so at its top. A file with only such kernels gets no module.
@@ -446,11 +446,12 @@ What is written is a TypeScript file that imports nothing. It exports:
 ## How large it is
 
 What counts is what there is to download, so sizes here are gzipped. The WebAssembly of a usual module is 0.3 to 1.6 KB,
-and the whole library of mathematics is 4 KB. Around it a module has about 2 KB more once it is minified, and 0.5 KB if no
+and the whole library of mathematics is 7 KB. Around it a module has about 2 KB more once it is minified, and 0.5 KB if no
 kernel takes an array. Modules in one bundle have most of that in common, so the second adds less.
 
 **The command warns when a module has more than 8 KB of WebAssembly, and writes none with more than 64 KB.** It names the
-largest kernels, and what you can do. A warning fails nothing, in `--check` either. If your kernels are worth their size, say so
+largest kernels, and what you can do. A warning fails nothing, in `--check` either.
+Above the limit both fail, and the module that is there stays as it was. If your kernels are worth their size, say so
 in their file, in bytes:
 
 ```typescript

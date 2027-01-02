@@ -5,6 +5,7 @@ export type {
   Kernel,
   KernelExport,
   ModuleResult,
+  Part,
   Problem,
 } from './compiler.js'
 export { writeModule, KernelError } from './module.js'
